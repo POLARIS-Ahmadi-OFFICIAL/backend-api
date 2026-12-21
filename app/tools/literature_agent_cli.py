@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+from pathlib import Path
 
-from literature_agent_service import LiteratureAgentConfig, LiteratureAgentService
+if not __package__:
+    # Run as a script: only app/tools is on sys.path. Put this checkout's backend
+    # root first so an installed `app` package cannot shadow it.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from app.literature import LiteratureAgentConfig, LiteratureAgentService
 
 
 def main() -> None:
