@@ -13,3 +13,6 @@ build/
 results/
 *.egg-info/
 .worktrees/
+
+# macOS
+.DS_Store
