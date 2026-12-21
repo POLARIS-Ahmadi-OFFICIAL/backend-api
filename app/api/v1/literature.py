@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated
+from functools import lru_cache
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.auth import AuthUser
 from app.core.deps import get_current_user
@@ -24,23 +25,42 @@ VALID_STAGES = {"extract_batch", "vision_pass", "sanitize_summaries", "integrate
 VALID_EXTRACTION_PROFILES = {"none", "hypothesis_support", "general_literature", "pce_stability_modeling"}
 
 
-def get_service() -> LiteratureAgentService:
+@lru_cache(maxsize=1)
+def _cached_service(config_env: str | None) -> LiteratureAgentService:
     return LiteratureAgentService(LiteratureAgentConfig.load())
+
+
+def get_service() -> LiteratureAgentService:
+    import os
+
+    # Rebuild only if the config pointer changes (tests and the desktop shell set it).
+    return _cached_service(os.getenv("POLARIS_LITERATURE_CONFIG"))
+
+
+def _non_blank(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
 
 
 # ── Request / Response models ───────────────────────────────────────────────
 
 class LiteratureSearchRequest(BaseModel):
-    query: str
-    limit: int = 5
+    query: str = Field(max_length=2000)
+    limit: int = Field(default=5, ge=1, le=50)
+
+    _strip = field_validator("query")(_non_blank)
 
 
 class PaperHit(BaseModel):
     paper_slug: str
     title: str
     doi: str | None = None
-    score: int
+    score: float
     summary_excerpt: str
+    strong_relevance_passed: bool | None = None
+    evidence_scope: str | None = None
 
 
 class JobSummary(BaseModel):
@@ -57,14 +77,16 @@ class JobDetail(JobSummary):
 
 class StartStageRequest(BaseModel):
     stage: str
-    search_query: str = "perovskite solar cell stability T80 retention"
-    max_papers: int = 100
+    search_query: str = Field(default="perovskite solar cell stability T80 retention", max_length=1000)
+    max_papers: int = Field(default=100, ge=1, le=1000)
     extraction_profile: str = "pce_stability_modeling"
-    family_gating: str = "strict"
+    family_gating: Literal["strict", "moderate", "off"] = "strict"
+
+    _strip = field_validator("search_query")(_non_blank)
 
 
 class EvidencePacketRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=4000)
     limit: int = 5
     max_chars: int = 16000
 
@@ -94,7 +116,7 @@ def search_literature(
 ) -> list[PaperHit]:
     svc = get_service()
     hits = svc.search(body.query, limit=body.limit)
-    return [PaperHit(**h) for h in hits]
+    return [PaperHit.model_validate(h) for h in hits]
 
 
 @router.post("/literature/evidence_packet")
@@ -117,7 +139,7 @@ def list_literature_jobs(
     user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> list[JobSummary]:
     svc = get_service()
-    jobs = svc.list_jobs()
+    jobs = svc.list_jobs(limit=50)
     return [
         JobSummary(
             job_id=j.job_id,
@@ -136,7 +158,10 @@ def get_literature_job(
 ) -> JobDetail:
     _validate_job_id(job_id)
     svc = get_service()
-    status = svc.job_status(job_id)
+    try:
+        status = svc.job_status(job_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Unknown job")
     return JobDetail(
         job_id=status["job_id"],
         stage=status["stage"],
@@ -183,5 +208,8 @@ def cancel_literature_job(
 ) -> dict:
     _validate_job_id(job_id)
     svc = get_service()
-    result = svc.cancel_job(job_id)
+    try:
+        result = svc.cancel_job(job_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Unknown job")
     return {"job_id": result["job_id"], "status": result["status"]}

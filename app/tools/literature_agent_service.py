@@ -78,6 +78,7 @@ class LiteratureAgentConfig:
     llm_api_url: str = "http://localhost:11434/v1/chat/completions"
     llm_model: str = "qwen2.5:7b"
     vision_model: str = "qwen2.5vl:7b-q4_K_M"
+    evidence_timeout_seconds: float = 180.0
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "LiteratureAgentConfig":
@@ -223,7 +224,13 @@ class LiteratureAgentService:
             command += ["--skip_literature_agent", "--knowledge_graph_out_dir", self.config.knowledge_graph_out_dir]
         return command
 
-    def start_stage(self, stage: str, request: dict[str, Any] | None = None, wait: bool = False) -> dict[str, Any]:
+    def start_stage(
+        self,
+        stage: str,
+        request: dict[str, Any] | None = None,
+        wait: bool = False,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         request = request or {}
         job_id = f"{stage}_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         log_path = self.job_dir / f"{job_id}.log"
@@ -233,20 +240,39 @@ class LiteratureAgentService:
         self._write_job(job)
         with log_path.open("w", encoding="utf-8") as log:
             runner = Path(__file__).with_name("literature_agent_job_runner.py")
+            popen_kwargs: dict[str, Any] = {}
+            if os.name == "nt":
+                popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            else:
+                # Own session/process group: cancel_job() signals the whole group, which
+                # must never include the API server that launched the job.
+                popen_kwargs["start_new_session"] = True
             process = subprocess.Popen(
                 [self.config.python_executable, str(runner), str(self.job_dir / f"{job_id}.command.json")],
                 cwd=str(Path(self.config.controller).parent),
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 text=True,
-                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                **popen_kwargs,
             )
+        _LIVE_PROCESSES[process.pid] = process
         job.pid = process.pid
         job.status = "running"
         job.updated_at = time.time()
         self._write_job(job)
         if wait:
-            return_code = process.wait()
+            try:
+                return_code = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.cancel_job(job_id)
+                job = self._read_job(job_id)
+                job.status = "failed"
+                job.updated_at = time.time()
+                self._write_job(job)
+                raise TimeoutError(f"LiteratureAgent stage {stage} exceeded {timeout} seconds")
+            finally:
+                if process.poll() is not None:
+                    _LIVE_PROCESSES.pop(process.pid, None)
             job.return_code = return_code
             job.status = "completed" if return_code == 0 else "failed"
             job.updated_at = time.time()
@@ -254,16 +280,25 @@ class LiteratureAgentService:
         return asdict(job)
 
     def job_status(self, job_id: str) -> dict[str, Any]:
-        job = self._read_job(job_id)
-        if job.status == "running" and job.pid and not _pid_exists(job.pid):
-            return_code_path = self.job_dir / f"{job_id}.returncode"
-            job.return_code = int(return_code_path.read_text()) if return_code_path.exists() else None
-            job.status = "completed" if job.return_code in {None, 0} else "failed"
-            job.updated_at = time.time()
-            self._write_job(job)
+        job = self._refresh(self._read_job(job_id))
         payload = asdict(job)
         payload["log_tail"] = self._log_tail(job.log_path)
         return payload
+
+    def _refresh(self, job: LiteratureJob) -> LiteratureJob:
+        """Settle a 'running' job whose process has exited."""
+        if job.status not in {"running", "queued"} or not job.pid or _pid_exists(job.pid):
+            return job
+        return_code_path = self.job_dir / f"{job.job_id}.returncode"
+        try:
+            job.return_code = int(return_code_path.read_text().strip())
+        except (OSError, ValueError):
+            job.return_code = None
+        # No return code means the runner died before finishing: never report that as success.
+        job.status = "completed" if job.return_code == 0 else "failed"
+        job.updated_at = time.time()
+        self._write_job(job)
+        return job
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
         job = self._read_job(job_id)
@@ -280,30 +315,46 @@ class LiteratureAgentService:
                 )
             else:
                 try:
-                    os.killpg(os.getpgid(job.pid), signal.SIGTERM)
+                    pgid = os.getpgid(job.pid)
+                    if pgid == os.getpgid(0):
+                        # Legacy job launched in our own group: signal only the runner.
+                        os.kill(job.pid, signal.SIGTERM)
+                    else:
+                        os.killpg(pgid, signal.SIGTERM)
                 except (AttributeError, ProcessLookupError):
-                    os.kill(job.pid, signal.SIGTERM)
+                    try:
+                        os.kill(job.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+            process = _LIVE_PROCESSES.pop(job.pid, None)
+            if process is not None:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
             job.status = "cancelled"
             job.updated_at = time.time()
             self._write_job(job)
         return asdict(job)
 
-    def list_jobs(self) -> list[LiteratureJob]:
+    def list_jobs(self, limit: int | None = None) -> list[LiteratureJob]:
         jobs = []
-        for path in sorted(self.job_dir.glob("*.json"), reverse=True):
+        paths = [path for path in self.job_dir.glob("*.json") if not path.name.endswith(".command.json")]
+        paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        for path in paths:
             try:
-                jobs.append(LiteratureJob(**json.loads(path.read_text(encoding="utf-8"))))
+                jobs.append(self._refresh(LiteratureJob(**json.loads(path.read_text(encoding="utf-8")))))
             except Exception:
                 continue
-        return jobs
+        jobs.sort(key=lambda job: job.created_at, reverse=True)
+        return jobs[:limit] if limit else jobs
 
     def search(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
         terms = _evidence_terms(query)
         summaries_dir = Path(self.config.work_dir) / "paper_summaries_text"
         metadata = self._record_metadata()
         documents: list[dict[str, Any]] = []
-        for path in summaries_dir.glob("*_summary.txt"):
-            text = path.read_text(encoding="utf-8", errors="ignore")
+        for path, text in _read_summaries_cached(summaries_dir):
             slug = path.name.removesuffix("_summary.txt")
             row = metadata.get(slug, {})
             title = row.get("Ref_title") or row.get("title") or _title_from_summary(text) or slug
@@ -426,9 +477,15 @@ class LiteratureAgentService:
         The in-process packet is still used as a fallback so hypothesis calls do
         not fail just because the standalone controller is unavailable.
         """
-        out_dir = Path(self.config.work_dir) / "evidence_packets"
+        # Each request writes into its own directory so concurrent requests, or a
+        # controller that exits without writing, can never surface another query's packet.
+        run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+        out_dir = Path(self.config.work_dir) / "evidence_packets" / run_id
         try:
-            job = self.start_stage(
+            if not Path(self.config.controller).exists():
+                raise FileNotFoundError(f"controller not found: {self.config.controller}")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            command = self.build_command(
                 "evidence_packet",
                 {
                     "query": query,
@@ -437,11 +494,26 @@ class LiteratureAgentService:
                     "evidence_out_dir": str(out_dir),
                     "extraction_profile": "hypothesis_support",
                 },
-                wait=True,
             )
-            if job.get("return_code") not in {None, 0}:
-                raise RuntimeError(f"evidence_packet controller returned {job.get('return_code')}")
+            completed = subprocess.run(
+                command,
+                cwd=str(Path(self.config.controller).parent),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=self.config.evidence_timeout_seconds,
+                check=False,
+            )
+            if completed.returncode != 0:
+                raise RuntimeError(
+                    f"evidence_packet controller returned {completed.returncode}: "
+                    f"{(completed.stderr or '').strip()[-500:]}"
+                )
             packet_path = _latest_evidence_packet(out_dir)
+            if packet_path:
+                packet_query = json.loads(packet_path.read_text(encoding="utf-8")).get("query")
+                if packet_query and _normalize_query(packet_query) != _normalize_query(query):
+                    raise RuntimeError("controller packet query does not match request")
             if packet_path:
                 packet = json.loads(packet_path.read_text(encoding="utf-8"))
                 packet.setdefault("provenance", {})["controller_packet_path"] = str(packet_path)
@@ -464,7 +536,10 @@ class LiteratureAgentService:
             packet.setdefault("provenance", {})["controller_fallback_reason"] = repr(exc)
             packet["formatted_context"] = packet["formatted_context"][:max_chars]
             return packet
-        return self.evidence_packet(query, limit=limit)
+        packet = self.evidence_packet(query, limit=limit)
+        packet.setdefault("provenance", {})["controller_fallback_reason"] = "controller wrote no evidence packet"
+        packet["formatted_context"] = packet["formatted_context"][:max_chars]
+        return packet
 
     def active_retrieval_job_for_query(self, query: str) -> dict[str, Any] | None:
         normalized = _normalize_query(query)
@@ -568,6 +643,20 @@ class LiteratureAgentService:
         }
 
     def _record_metadata(self) -> dict[str, dict[str, str]]:
+        work = Path(self.config.work_dir)
+        key = (
+            str(work),
+            _mtime(work / "paper_registry.json"),
+            _mtime(work / "csv" / "all_records.csv"),
+        )
+        cached = _METADATA_CACHE.get(key[0])
+        if cached and cached[0] == key:
+            return cached[1]
+        result = self._load_record_metadata()
+        _METADATA_CACHE[key[0]] = (key, result)
+        return result
+
+    def _load_record_metadata(self) -> dict[str, dict[str, str]]:
         registry_path = Path(self.config.work_dir) / "paper_registry.json"
         if registry_path.exists():
             try:
@@ -602,7 +691,7 @@ class LiteratureAgentService:
     def _read_job(self, job_id: str) -> LiteratureJob:
         path = self.job_dir / f"{job_id}.json"
         if not path.exists():
-            raise FileNotFoundError(f"Unknown LiteratureAgent job: {job_id}")
+            raise UnknownJobError(f"Unknown LiteratureAgent job: {job_id}")
         return LiteratureJob(**json.loads(path.read_text(encoding="utf-8")))
 
     @staticmethod
@@ -612,12 +701,93 @@ class LiteratureAgentService:
         return "\n".join(Path(log_path).read_text(encoding="utf-8", errors="ignore").splitlines()[-lines:])
 
 
+class UnknownJobError(FileNotFoundError, LookupError):
+    """Raised when a job id has no job record."""
+
+
+# Popen handles for jobs this process launched, so they can be reaped (no zombies).
+_LIVE_PROCESSES: dict[int, subprocess.Popen] = {}
+
+
 def _pid_exists(pid: int) -> bool:
+    process = _LIVE_PROCESSES.get(pid)
+    if process is not None:
+        if process.poll() is None:
+            return True
+        _LIVE_PROCESSES.pop(pid, None)
+        return False
+    if os.name != "nt":
+        try:
+            # Reap an exited child we no longer hold a handle for (e.g. after reload).
+            reaped, _ = os.waitpid(pid, os.WNOHANG)
+            if reaped == pid:
+                return False
+        except ChildProcessError:
+            pass  # not our child: fall through to a liveness probe
+        except OSError:
+            return False
+    if os.name == "nt":
+        return _windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
         return True
     except OSError:
         return False
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    # os.kill(pid, 0) on Windows calls TerminateProcess, so it must never be used as a probe.
+    import ctypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return False
+    try:
+        exit_code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return False
+        return exit_code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+_ONTOLOGY_CACHE: dict[str, tuple[tuple, list[dict[str, Any]]]] = {}
+_METADATA_CACHE: dict[str, tuple[tuple, dict[str, dict[str, str]]]] = {}
+_SUMMARY_CACHE: dict[str, dict[str, tuple[float, str]]] = {}
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _read_summaries_cached(summaries_dir: Path) -> list[tuple[Path, str]]:
+    """Return (path, text) for every summary, re-reading only files whose mtime changed."""
+    if not summaries_dir.is_dir():
+        return []
+    previous = _SUMMARY_CACHE.get(str(summaries_dir), {})
+    current: dict[str, tuple[float, str]] = {}
+    result: list[tuple[Path, str]] = []
+    with os.scandir(summaries_dir) as entries:
+        for entry in entries:
+            if not entry.name.endswith("_summary.txt") or not entry.is_file():
+                continue
+            mtime = entry.stat().st_mtime
+            hit = previous.get(entry.name)
+            if hit and hit[0] == mtime:
+                text = hit[1]
+            else:
+                text = Path(entry.path).read_text(encoding="utf-8", errors="ignore")
+            current[entry.name] = (mtime, text)
+            result.append((Path(entry.path), text))
+    _SUMMARY_CACHE[str(summaries_dir)] = current
+    result.sort(key=lambda item: item[0].name)
+    return result
 
 
 def _file_count(path: Path) -> int:
@@ -666,6 +836,16 @@ def _phrase_present(text: str, phrase: str) -> bool:
 
 
 def _ontology_alias_groups(path: str | Path) -> list[dict[str, Any]]:
+    key = (str(path), _mtime(Path(path)))
+    cached = _ONTOLOGY_CACHE.get(key[0])
+    if cached and cached[0] == key:
+        return cached[1]
+    groups = _load_ontology_alias_groups(path)
+    _ONTOLOGY_CACHE[key[0]] = (key, groups)
+    return groups
+
+
+def _load_ontology_alias_groups(path: str | Path) -> list[dict[str, Any]]:
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except Exception:
@@ -1067,6 +1247,6 @@ def _title_from_summary(text: str) -> str | None:
 
 def _excerpt(text: str, terms: list[str], radius: int = 900) -> str:
     lowered = text.lower()
-    positions = [lowered.find(term) for term in terms if lowered.find(term) >= 0]
+    positions = [pos for term in terms if (pos := lowered.find(term)) >= 0]
     start = max(0, (min(positions) if positions else 0) - 200)
     return " ".join(text[start : start + radius].split())

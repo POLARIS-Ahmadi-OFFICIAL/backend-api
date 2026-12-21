@@ -143,6 +143,8 @@ class PolarisOrchestrator:
                 else:
                     retrieval_info["status"] = "timed_out"
                     retrieval_info["error"] = f"Attempt exceeded {per_attempt_timeout} seconds."
+                    # Stop the abandoned job so the next attempt does not run alongside it.
+                    self.dispatch(AgentTask("literature_agent", "cancel_job", {"job_id": job_id}))
 
                 if retrieval_info.get("status") != "completed":
                     continue
