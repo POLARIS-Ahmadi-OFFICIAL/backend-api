@@ -79,6 +79,9 @@ class LiteratureAgentConfig:
     llm_model: str = "qwen2.5:7b"
     vision_model: str = "qwen2.5vl:7b-q4_K_M"
     evidence_timeout_seconds: float = 180.0
+    # Set when work_dir had to move to a writable location: the original folder is
+    # still searched read-only, so a corpus shipped with the app is not lost.
+    seed_work_dir: str = ""
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "LiteratureAgentConfig":
@@ -129,15 +132,17 @@ class LiteratureJob:
     return_code: int | None = None
     log_path: str | None = None
     request: dict[str, Any] = field(default_factory=dict)
+    # None means a system job (e.g. hypothesis-support retrieval shared across users).
+    owner_id: str | None = None
 
 
 class LiteratureAgentService:
     def __init__(self, config: LiteratureAgentConfig | None = None):
         self.config = config or LiteratureAgentConfig.load()
+        self.relocated_paths, self.errors = _ensure_writable_paths(self.config)
         self.job_dir = Path(self.config.job_dir)
-        self.job_dir.mkdir(parents=True, exist_ok=True)
 
-    def health(self) -> dict[str, Any]:
+    def health(self, visible_to: str | None = None) -> dict[str, Any]:
         paths = {
             "controller": self.config.controller,
             "base_csv": self.config.base_csv,
@@ -149,13 +154,17 @@ class LiteratureAgentService:
         }
         checks = {name: Path(value).exists() for name, value in paths.items()}
         return {
-            "ok": checks["controller"] and checks["work_dir"],
+            "ok": checks["controller"] and checks["work_dir"] and not self.errors,
+            "errors": list(self.errors),
+            "relocated_paths": dict(self.relocated_paths),
             "service": "LiteratureAgent",
             "stages": sorted(STAGES),
             "extraction_profiles": sorted(EXTRACTION_PROFILES),
             "paths": paths,
             "path_checks": checks,
-            "active_jobs": [job.job_id for job in self.list_jobs() if job.status == "running"],
+            "active_jobs": [
+                job.job_id for job in self.list_jobs(visible_to=visible_to) if job.status in {"running", "queued"}
+            ],
         }
 
     def build_command(self, stage: str, request: dict[str, Any] | None = None) -> list[str]:
@@ -230,13 +239,18 @@ class LiteratureAgentService:
         request: dict[str, Any] | None = None,
         wait: bool = False,
         timeout: float | None = None,
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
+        if self.errors:
+            raise RuntimeError("LiteratureAgent storage unavailable: " + "; ".join(self.errors))
         request = request or {}
         job_id = f"{stage}_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         log_path = self.job_dir / f"{job_id}.log"
         command = self.build_command(stage, request)
         now = time.time()
-        job = LiteratureJob(job_id, stage, "queued", command, now, now, log_path=str(log_path), request=request)
+        job = LiteratureJob(
+            job_id, stage, "queued", command, now, now, log_path=str(log_path), request=request, owner_id=owner_id
+        )
         self._write_job(job)
         with log_path.open("w", encoding="utf-8") as log:
             runner = Path(__file__).with_name("literature_agent_job_runner.py")
@@ -337,15 +351,21 @@ class LiteratureAgentService:
             self._write_job(job)
         return asdict(job)
 
-    def list_jobs(self, limit: int | None = None) -> list[LiteratureJob]:
+    def list_jobs(self, limit: int | None = None, visible_to: str | None = None) -> list[LiteratureJob]:
+        """All jobs, or with visible_to, that user's jobs plus system jobs."""
         jobs = []
+        if not self.job_dir.is_dir():
+            return jobs
         paths = [path for path in self.job_dir.glob("*.json") if not path.name.endswith(".command.json")]
         paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
         for path in paths:
             try:
-                jobs.append(self._refresh(LiteratureJob(**json.loads(path.read_text(encoding="utf-8")))))
+                job = LiteratureJob(**json.loads(path.read_text(encoding="utf-8")))
             except Exception:
                 continue
+            if visible_to is not None and job.owner_id not in {None, visible_to}:
+                continue
+            jobs.append(self._refresh(job))
         jobs.sort(key=lambda job: job.created_at, reverse=True)
         return jobs[:limit] if limit else jobs
 
@@ -354,7 +374,12 @@ class LiteratureAgentService:
         summaries_dir = Path(self.config.work_dir) / "paper_summaries_text"
         metadata = self._record_metadata()
         documents: list[dict[str, Any]] = []
-        for path, text in _read_summaries_cached(summaries_dir):
+        corpus = _read_summaries_cached(summaries_dir)
+        if self.config.seed_work_dir:
+            seen = {path.name for path, _ in corpus}
+            seed_dir = Path(self.config.seed_work_dir) / "paper_summaries_text"
+            corpus += [item for item in _read_summaries_cached(seed_dir) if item[0].name not in seen]
+        for path, text in corpus:
             slug = path.name.removesuffix("_summary.txt")
             row = metadata.get(slug, {})
             title = row.get("Ref_title") or row.get("title") or _title_from_summary(text) or slug
@@ -643,7 +668,13 @@ class LiteratureAgentService:
         }
 
     def _record_metadata(self) -> dict[str, dict[str, str]]:
-        work = Path(self.config.work_dir)
+        merged: dict[str, dict[str, str]] = {}
+        if self.config.seed_work_dir:
+            merged.update(self._metadata_for(Path(self.config.seed_work_dir)))
+        merged.update(self._metadata_for(Path(self.config.work_dir)))
+        return merged
+
+    def _metadata_for(self, work: Path) -> dict[str, dict[str, str]]:
         key = (
             str(work),
             _mtime(work / "paper_registry.json"),
@@ -652,12 +683,13 @@ class LiteratureAgentService:
         cached = _METADATA_CACHE.get(key[0])
         if cached and cached[0] == key:
             return cached[1]
-        result = self._load_record_metadata()
+        result = self._load_record_metadata(work)
         _METADATA_CACHE[key[0]] = (key, result)
         return result
 
-    def _load_record_metadata(self) -> dict[str, dict[str, str]]:
-        registry_path = Path(self.config.work_dir) / "paper_registry.json"
+    @staticmethod
+    def _load_record_metadata(work: Path) -> dict[str, dict[str, str]]:
+        registry_path = work / "paper_registry.json"
         if registry_path.exists():
             try:
                 payload = json.loads(registry_path.read_text(encoding="utf-8"))
@@ -670,7 +702,7 @@ class LiteratureAgentService:
                     }
             except Exception:
                 pass
-        csv_path = Path(self.config.work_dir) / "csv" / "all_records.csv"
+        csv_path = work / "csv" / "all_records.csv"
         if not csv_path.exists():
             return {}
         result: dict[str, dict[str, str]] = {}
@@ -752,6 +784,52 @@ def _windows_pid_alive(pid: int) -> bool:
         return exit_code.value == STILL_ACTIVE
     finally:
         kernel32.CloseHandle(handle)
+
+
+_WRITABLE_FIELDS = ("work_dir", "integration_out_dir", "model_out_dir", "knowledge_graph_out_dir", "job_dir")
+
+
+def default_data_dir() -> Path:
+    """Per-user writable folder for LiteratureAgent output when the install folder is read-only."""
+    if os.getenv("POLARIS_DATA_DIR"):
+        return Path(os.environ["POLARIS_DATA_DIR"]).expanduser() / "literature_agent"
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "POLARIS"
+    elif os.name == "nt":
+        base = Path(os.getenv("LOCALAPPDATA") or os.getenv("APPDATA") or Path.home()) / "POLARIS"
+    else:
+        base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "polaris"
+    return base / "literature_agent"
+
+
+def _is_writable_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".write_probe_{uuid.uuid4().hex[:8]}"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _ensure_writable_paths(config: LiteratureAgentConfig) -> tuple[dict[str, str], list[str]]:
+    """Move unwritable output folders under default_data_dir(); never raise."""
+    relocated: dict[str, str] = {}
+    errors: list[str] = []
+    for name in _WRITABLE_FIELDS:
+        original = Path(getattr(config, name))
+        if _is_writable_dir(original):
+            continue
+        target = default_data_dir() / original.name
+        if not _is_writable_dir(target):
+            errors.append(f"{name}: neither {original} nor {target} is writable")
+            continue
+        setattr(config, name, str(target))
+        relocated[name] = str(target)
+        if name == "work_dir" and original.is_dir() and not config.seed_work_dir:
+            config.seed_work_dir = str(original)
+    return relocated, errors
 
 
 _ONTOLOGY_CACHE: dict[str, tuple[tuple, list[dict[str, Any]]]] = {}

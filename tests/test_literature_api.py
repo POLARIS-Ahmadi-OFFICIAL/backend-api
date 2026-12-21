@@ -35,6 +35,7 @@ def svc():
         "created_at": 1700000000.0,
         "log_tail": "Done.",
         "return_code": 0,
+        "owner_id": "test-user",
     }
     m.start_stage.return_value = {"job_id": "job_new", "status": "running"}
     m.cancel_job.return_value = {"job_id": "job_abc", "status": "cancelled"}
