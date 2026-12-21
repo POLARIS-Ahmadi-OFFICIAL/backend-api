@@ -246,6 +246,11 @@ class LiteratureAgentService:
         request = request or {}
         job_id = f"{stage}_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         log_path = self.job_dir / f"{job_id}.log"
+        if stage == "evidence_packet" and not request.get("evidence_out_dir"):
+            # Per-job output folder: the result can only ever be this job's packet.
+            out_dir = Path(self.config.work_dir) / "evidence_packets" / job_id
+            out_dir.mkdir(parents=True, exist_ok=True)
+            request = {**request, "evidence_out_dir": str(out_dir)}
         command = self.build_command(stage, request)
         now = time.time()
         job = LiteratureJob(
@@ -497,10 +502,11 @@ class LiteratureAgentService:
         })
 
     def write_evidence_packet(self, query: str, limit: int = 5, max_chars: int = 16000) -> dict[str, Any]:
-        """Create an auditable evidence packet with the controller when available.
+        """Create an auditable evidence packet with the controller, blocking until done.
 
         The in-process packet is still used as a fallback so hypothesis calls do
-        not fail just because the standalone controller is unavailable.
+        not fail just because the standalone controller is unavailable. Clients
+        should prefer start_evidence_job(), which does not hold a request open.
         """
         # Each request writes into its own directory so concurrent requests, or a
         # controller that exits without writing, can never surface another query's packet.
@@ -510,16 +516,7 @@ class LiteratureAgentService:
             if not Path(self.config.controller).exists():
                 raise FileNotFoundError(f"controller not found: {self.config.controller}")
             out_dir.mkdir(parents=True, exist_ok=True)
-            command = self.build_command(
-                "evidence_packet",
-                {
-                    "query": query,
-                    "limit": limit,
-                    "max_chars": max_chars,
-                    "evidence_out_dir": str(out_dir),
-                    "extraction_profile": "hypothesis_support",
-                },
-            )
+            command = self.build_command("evidence_packet", self._evidence_request(query, limit, max_chars, out_dir))
             completed = subprocess.run(
                 command,
                 cwd=str(Path(self.config.controller).parent),
@@ -534,37 +531,99 @@ class LiteratureAgentService:
                     f"evidence_packet controller returned {completed.returncode}: "
                     f"{(completed.stderr or '').strip()[-500:]}"
                 )
-            packet_path = _latest_evidence_packet(out_dir)
-            if packet_path:
-                packet_query = json.loads(packet_path.read_text(encoding="utf-8")).get("query")
-                if packet_query and _normalize_query(packet_query) != _normalize_query(query):
-                    raise RuntimeError("controller packet query does not match request")
-            if packet_path:
-                packet = json.loads(packet_path.read_text(encoding="utf-8"))
-                packet.setdefault("provenance", {})["controller_packet_path"] = str(packet_path)
-                packet = _enrich_evidence_packet(packet, max_chars=max_chars)
-                if not packet.get("claims"):
-                    local_packet = self.evidence_packet(query, limit=limit)
-                    if local_packet.get("claims"):
-                        local_packet.setdefault("provenance", {})["controller_packet_path"] = str(packet_path)
-                        local_packet["provenance"]["controller_packet_replaced_reason"] = (
-                            "Controller literal-term retrieval returned no claims; used ontology-matched local summaries."
-                        )
-                        packet = local_packet
-                packet_path.write_text(json.dumps(packet, indent=2, ensure_ascii=False), encoding="utf-8")
-                packet_path.with_suffix(".txt").write_text(
-                    str(packet.get("formatted_context") or "").rstrip() + "\n", encoding="utf-8"
-                )
-                return packet
         except Exception as exc:
-            packet = self.evidence_packet(query, limit=limit)
-            packet.setdefault("provenance", {})["controller_fallback_reason"] = repr(exc)
-            packet["formatted_context"] = packet["formatted_context"][:max_chars]
-            return packet
+            return self._local_evidence_fallback(query, limit, max_chars, repr(exc))
+        return self.finalize_evidence_packet(query, limit, max_chars, out_dir)
+
+    @staticmethod
+    def _evidence_request(query: str, limit: int, max_chars: int, out_dir: Path | None = None) -> dict[str, Any]:
+        request: dict[str, Any] = {
+            "query": query,
+            "limit": limit,
+            "max_chars": max_chars,
+            "extraction_profile": "hypothesis_support",
+        }
+        if out_dir is not None:
+            request["evidence_out_dir"] = str(out_dir)
+        return request
+
+    def _local_evidence_fallback(self, query: str, limit: int, max_chars: int, reason: str) -> dict[str, Any]:
         packet = self.evidence_packet(query, limit=limit)
-        packet.setdefault("provenance", {})["controller_fallback_reason"] = "controller wrote no evidence packet"
+        packet.setdefault("provenance", {})["controller_fallback_reason"] = reason
         packet["formatted_context"] = packet["formatted_context"][:max_chars]
         return packet
+
+    def finalize_evidence_packet(self, query: str, limit: int, max_chars: int, out_dir: Path) -> dict[str, Any]:
+        """Turn the controller's packet in out_dir into the final, claim-enriched packet."""
+        try:
+            packet_path = _latest_evidence_packet(out_dir)
+            if not packet_path:
+                return self._local_evidence_fallback(query, limit, max_chars, "controller wrote no evidence packet")
+            packet = json.loads(packet_path.read_text(encoding="utf-8"))
+            packet_query = packet.get("query")
+            if packet_query and _normalize_query(packet_query) != _normalize_query(query):
+                raise RuntimeError("controller packet query does not match request")
+            packet.setdefault("provenance", {})["controller_packet_path"] = str(packet_path)
+            packet = _enrich_evidence_packet(packet, max_chars=max_chars)
+            if not packet.get("claims"):
+                local_packet = self.evidence_packet(query, limit=limit)
+                if local_packet.get("claims"):
+                    local_packet.setdefault("provenance", {})["controller_packet_path"] = str(packet_path)
+                    local_packet["provenance"]["controller_packet_replaced_reason"] = (
+                        "Controller literal-term retrieval returned no claims; used ontology-matched local summaries."
+                    )
+                    packet = local_packet
+            packet_path.write_text(json.dumps(packet, indent=2, ensure_ascii=False), encoding="utf-8")
+            packet_path.with_suffix(".txt").write_text(
+                str(packet.get("formatted_context") or "").rstrip() + "\n", encoding="utf-8"
+            )
+            return packet
+        except Exception as exc:
+            return self._local_evidence_fallback(query, limit, max_chars, repr(exc))
+
+    def start_evidence_job(
+        self, query: str, limit: int = 5, max_chars: int = 16000, owner_id: str | None = None
+    ) -> dict[str, Any]:
+        """Build an evidence packet in the background; read it with evidence_job_result()."""
+        return self.start_stage("evidence_packet", self._evidence_request(query, limit, max_chars), owner_id=owner_id)
+
+    def evidence_job_result(self, job_id: str) -> dict[str, Any]:
+        """Status of an evidence job, with its packet once it has finished.
+
+        A failed controller run still yields a packet from local summaries, so a
+        caller always gets usable evidence; provenance says why it fell back.
+        """
+        status = self.job_status(job_id)
+        if status.get("stage") != "evidence_packet":
+            raise UnknownJobError(f"Not an evidence job: {job_id}")
+        request = status.get("request") or {}
+        result = {key: status.get(key) for key in ("job_id", "status", "created_at", "owner_id")}
+        result["packet"] = None
+        if status["status"] not in {"completed", "failed"}:
+            return result
+        out_dir = Path(request.get("evidence_out_dir") or "")
+        final_path = out_dir / "final_packet.json"
+        if final_path.is_file():
+            result["packet"] = json.loads(final_path.read_text(encoding="utf-8"))
+            return result
+        query = str(request.get("query") or "")
+        limit = int(request.get("limit", 5))
+        max_chars = int(request.get("max_chars", 16000))
+        if status["status"] == "completed":
+            packet = self.finalize_evidence_packet(query, limit, max_chars, out_dir)
+        else:
+            tail = str(status.get("log_tail") or "").strip()[-500:]
+            reason = f"evidence_packet controller exited with code {status.get('return_code')}" + (
+                f": {tail}" if tail else ""
+            )
+            packet = self._local_evidence_fallback(query, limit, max_chars, reason)
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            final_path.write_text(json.dumps(packet, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        result["packet"] = packet
+        return result
 
     def active_retrieval_job_for_query(self, query: str) -> dict[str, Any] | None:
         normalized = _normalize_query(query)

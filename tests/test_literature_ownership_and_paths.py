@@ -16,7 +16,12 @@ from app.api.v1.literature import router
 from app.core.auth import AuthUser
 from app.tools.literature_agent_service import LiteratureAgentConfig, LiteratureAgentService
 
-SPEC_PATH = Path(__file__).resolve().parents[2] / "shared-types" / "openapi" / "polaris-v1.yaml"
+SHARED_TYPES_DIR = Path(
+    os.getenv("POLARIS_SHARED_TYPES_DIR") or Path(__file__).resolve().parents[2] / "shared-types"
+)
+SPEC_PATH = SHARED_TYPES_DIR / "openapi" / "polaris-v1.yaml"
+# CI sets this so a missing spec fails the build instead of silently skipping the check.
+REQUIRE_SPEC = os.getenv("POLARIS_REQUIRE_SHARED_TYPES") == "1"
 
 
 def _service(tmp_path: Path, body: str = "import time\ntime.sleep(30)\n") -> LiteratureAgentService:
@@ -149,8 +154,9 @@ def test_service_init_does_not_crash_when_job_dir_unusable(tmp_path, monkeypatch
 
 # ── Contract alignment with shared-types ─────────────────────────────────────
 
-@pytest.mark.skipif(not SPEC_PATH.exists(), reason="shared-types checkout not present")
+@pytest.mark.skipif(not SPEC_PATH.exists() and not REQUIRE_SPEC, reason="shared-types checkout not present")
 def test_literature_routes_match_shared_openapi_spec():
+    assert SPEC_PATH.exists(), f"shared-types spec not found at {SPEC_PATH}"
     app = FastAPI()
     app.include_router(router)
     live = app.openapi()
@@ -173,5 +179,12 @@ def test_literature_routes_match_shared_openapi_spec():
         "LiteratureSearchRequest": "LiteratureSearchRequest",
         "StartStageRequest": "LiteratureStartStageRequest",
         "EvidencePacketRequest": "LiteratureEvidencePacketRequest",
+        "EvidenceJobRequest": "LiteratureEvidenceJobRequest",
+        "EvidenceJobResponse": "LiteratureEvidenceJob",
+        "EvidencePacketResponse": "LiteratureEvidencePacket",
+        "EvidenceClaim": "LiteratureEvidenceClaim",
+        "LiteratureHealth": "LiteratureHealth",
+        "StartStageResponse": "LiteratureJobRef",
+        "CancelJobResponse": "LiteratureJobRef",
     }.items():
         assert set(live_schemas[name]["properties"]) == set(spec_schemas[spec_name]["properties"]), name
