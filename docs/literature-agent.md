@@ -1,6 +1,6 @@
 # Literature agent
 
-The literature agent searches the local paper corpus, runs extraction stages as background jobs and builds evidence packets for the hypothesis agent. The backend owns it: web, desktop and mobile only call the `/api/v1/literature` endpoints.
+The literature agent searches the local paper corpus, runs extraction stages as background jobs and builds evidence packets for the hypothesis agent. The backend owns it: web, desktop and mobile only call the `/api/v1/literature` endpoints. Agents, inside POLARIS or outside it, can also read evidence through the [MCP tool](#mcp-tool-and-skill).
 
 For the extraction pipeline itself (stages, models, knowledge graph), see [`literature_agent/docs/README_LITERATURE_AGENT_PIPELINE.md`](../literature_agent/docs/README_LITERATURE_AGENT_PIPELINE.md). For the December 2026 review that produced this setup, see [literature-agent-review-2026-12.md](./literature-agent-review-2026-12.md).
 
@@ -11,7 +11,7 @@ web / desktop (Next.js + Electron)   mobile (Expo)
             \                         /
              /api/v1/literature/*   (app/api/v1/literature.py)
                         |
-             LiteratureAgentService (app/tools/literature_agent_service.py)
+             LiteratureAgentService (app/literature/service.py)
                |                |                    |
           local search     job records          evidence packets
          (summaries,     (job_dir/*.json,      (controller stage, or
@@ -24,6 +24,71 @@ web / desktop (Next.js + Electron)   mobile (Expo)
 - **Search** reads the sanitized summaries and paper metadata from the work directory. Results are cached by file modification time, so repeat searches don't re-read the corpus.
 - **Jobs** are subprocesses started by `literature_agent_job_runner.py`, which runs one stage of the controller. Each job is a JSON record in `job_dir`. Jobs survive an API restart: the record is re-checked against the process on every read.
 - **The hypothesis agent** starts retrieval jobs with no owner. These are *system jobs*, shared by everyone (see [Ownership](#ownership)). If the orchestrator gives up waiting on one, it cancels it.
+
+## Module map
+
+| Path | What it holds |
+|---|---|
+| `app/literature/__init__.py` | The public names other code should import |
+| `app/literature/config.py` | `LiteratureAgentConfig`, path roots, allowed stages and extraction profiles, folder relocation |
+| `app/literature/jobs.py` | Job records, process liveness, log tails |
+| `app/literature/search.py` | Query plans, ranking and the cached summary reads |
+| `app/literature/packet.py` | Turns search results into citable claims and rates coverage |
+| `app/literature/schemas.py` | Typed `EvidencePacket`, claims and coverage |
+| `app/literature/profiles.py` | Loads study profiles |
+| `app/literature/service.py` | `LiteratureAgentService`, the facade over the modules above |
+| `app/mcp/server.py` | The one POLARIS MCP server object, `polaris` |
+| `app/mcp/tools/literature.py` | The `literature_get_evidence` tool |
+| `app/mcp/client.py` | In-memory client POLARIS agents use to call the server |
+| `app/mcp/http.py` | Streamable HTTP transport, bearer auth, host checks |
+| `app/mcp/controller_client.py` | Client for the extraction controller's own embedded MCP server, not POLARIS's |
+| `app/mcp/controller_orchestrator.py` | Small FastAPI app over that controller client |
+
+The old paths `app/tools/literature_agent_service.py`, `app/tools/mcp_literature_client.py` and `app/watcher/orchestrator_mcp.py` are compatibility shims. New code should import from `app.literature` and `app.mcp`.
+
+## MCP tool and skill
+
+### The tool
+
+`literature_get_evidence(query, profile_id="hypothesis_support", limit=None)` returns a cited evidence packet. It is read-only: it never starts extraction jobs or changes the corpus. `limit` overrides the profile's paper count and is kept between 1 and 20.
+
+The response is an `EvidencePacket` (`app/literature/schemas.py`): `query`, `profile_id`, `papers`, `relationships`, `claims`, `coverage`, `warnings`, `formatted_context` and `provenance`. `coverage` has `status`, `strong_count`, `claim_count`, `paper_count` and `relationship_count`.
+
+| `coverage.status` | Meaning |
+|---|---|
+| `strong` | At least one paper or relationship directly matches the full query |
+| `weak` | Only related or partial matches; background, not proof |
+| `none` | The corpus was searched and nothing relevant was found |
+| `source_unavailable` | The corpus could not be read (see `warnings`). Not evidence of absence |
+
+Which retrieval runs depends on the transport:
+
+- **The Hypothesis agent** connects in memory (`app/mcp/client.py`) and gets the controller run, which writes its packet under `work_dir/evidence_packets/`. If the controller fails, the packet comes from local summaries and a warning says why. If the MCP session itself fails, the orchestrator calls the service directly.
+- **Outside apps** connect over HTTP and get the in-process search. No controller runs, and a warning in the packet says so.
+
+### Study profiles
+
+A profile is one JSON file in `config/literature_profiles/`; the file name is the profile ID. `limit` sets the paper count and `max_chars` caps `formatted_context`. Set `POLARIS_LITERATURE_PROFILES_DIR` to load profiles from another folder.
+
+| Profile | `limit` | `max_chars` |
+|---|---|---|
+| `hypothesis_support` | 5 | 3000 |
+| `hypothesis_support_wide` | 10 | 3000 |
+
+### Connecting an outside app
+
+- **URL:** `https://<your-domain>/mcp/` (streamable HTTP), or `http://localhost:<port>/mcp/` locally. Keep the trailing slash: `/mcp` answers with a 307 redirect.
+- **Auth:** send `Authorization: Bearer <Supabase session JWT>`. Session tokens expire within hours, so the app needs a fresh one after that. Long-lived API keys are a later phase. With auth disabled on the backend, no token is needed, as for the REST API.
+- **Allowed hosts:** DNS-rebinding protection is on. A deployment must list its domain in `MCP_ALLOWED_HOSTS` (comma-separated; default `localhost:*,127.0.0.1:*`). Setting it replaces the default. `example.org` matches a request with no port in its `Host` header (the usual case on 80 and 443); `example.org:*` matches any explicit port.
+
+### Deployment notes
+
+- **Port clash:** the extraction controller's endpoint defaults to `http://127.0.0.1:8000/mcp` (`LITERATURE_MCP_ENDPOINT`). If the POLARIS backend runs on port 8000, that address is POLARIS's own `/mcp`. Point the variable at the controller's port.
+- **Docker:** the image ships the study profiles but not the `literature_agent/` corpus or controller. In the container the tool reports `source_unavailable` unless you provide a corpus (a `work_dir` with `paper_summaries_text/`, set through `POLARIS_LITERATURE_CONFIG`).
+
+### The skill
+
+[`skills/evidence-review/SKILL.md`](../skills/evidence-review/SKILL.md) tells an agent when to call the tool, how to read each coverage status and how to cite. It names no agent framework, so any MCP-capable agent can use it. Manual eval cases are in [`skills/evidence-review/evals/`](../skills/evidence-review/evals/README.md).
 
 ## Endpoints
 
@@ -94,6 +159,9 @@ The original corpus stays searchable read-only, and its paper metadata is merged
 | Variable | Default | Purpose |
 |---|---|---|
 | `POLARIS_LITERATURE_CONFIG` | bundled config | Literature config file to load |
+| `POLARIS_LITERATURE_PROFILES_DIR` | `config/literature_profiles` | Folder of study profiles |
+| `MCP_ALLOWED_HOSTS` | `localhost:*,127.0.0.1:*` | Host headers `/mcp` accepts |
+| `LITERATURE_MCP_ENDPOINT` | `http://127.0.0.1:8000/mcp` | The extraction controller's MCP server (not POLARIS's) |
 | `POLARIS_DATA_DIR` | platform folder above | Where unwritable folders are moved |
 | `LITERATURE_AGENT_MAX_ACTIVE_JOBS_PER_USER` | `3` | Job cap per user |
 | `POLARIS_SHARED_TYPES_DIR` | `../shared-types` | Spec location for the drift test |
@@ -124,5 +192,7 @@ pytest tests/ -q
 | `tests/test_literature_ownership_and_paths.py` | Ownership, folder relocation, and the API ↔ spec drift test |
 | `tests/test_literature_evidence_jobs.py` | Evidence jobs, fallbacks, privacy and the job cap |
 | `tests/test_literature_controller_integrity.py` | The embedded controller programs |
+| `tests/literature/` | Package layout, profiles, schemas and coverage |
+| `tests/mcp/` | The MCP tool, HTTP mount, orchestrator routing and skill assets |
 
 The drift test compares the literature routes and models with `shared-types`. When you change an endpoint or model, update `shared-types/openapi/polaris-v1.yaml` in the same change, then sync the app types (see the shared-types README).

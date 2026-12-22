@@ -2,6 +2,9 @@
 module owns building and launching controller stages, job status and
 cancellation, local search and evidence packets, hypothesis-support retrieval,
 agent task dispatch, and the artifact and paper-metadata views of the work folder.
+
+It deliberately uses files and subprocesses rather than importing the large
+embedded LiteratureAgent runtime into the long-lived server process.
 """
 
 from __future__ import annotations
