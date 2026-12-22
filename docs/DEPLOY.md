@@ -20,12 +20,15 @@ Set in the Render dashboard (values marked `sync: false` in `render.yaml` are ne
 | `AUTH_DISABLED` | `false` for real users (Supabase login); `true` only for demos. `render.yaml` ships `true` |
 | `SUPABASE_URL`, `SUPABASE_JWT_SECRET` | Required when `AUTH_DISABLED=false` |
 | `CORS_ORIGINS` | Comma-separated browser origins. Add the Vercel URL after the first deploy |
+| `MCP_ALLOWED_HOSTS` | Comma-separated `Host` headers that `/mcp` accepts (DNS-rebinding protection). Default `localhost,127.0.0.1,localhost:*,127.0.0.1:*`; setting it replaces the default. Ignored when `AUTH_DISABLED=true`. Example: `<service>.onrender.com,localhost:*,127.0.0.1:*` |
 | `LLM_PROVIDER` | `qwen` or `gemini` |
 | `HUGGINGFACE_API_KEY` / `GEMINI_API_KEY` | LLM keys (or save later via Settings in the app) |
 | `POLARIS_RESULTS_DIR` | `/data/results` (from `render.yaml`) |
 | `SMTP_*`, `FEEDBACK_TO_EMAIL` | Optional; enables the in-app feedback form email |
 
 See [`.env.example`](../.env.example) for the full list.
+
+**Warning:** `/mcp` is reachable under a non-loopback host name only with `AUTH_DISABLED=false`. With auth on, it accepts Supabase session tokens. With auth off, it needs no token and accepts only `localhost` / `127.0.0.1` in the `Host` header. That is a header check, not a network restriction: a non-browser client that can reach the port can send that header.
 
 ## 3. Database migrations
 

@@ -17,7 +17,15 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: python init_db.py
+      - name: Fetch shared-types (same branch if it exists, else main)
+        run: |
+          BRANCH="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          git clone --depth 1 --branch "$BRANCH" https://github.com/POLARIS-Ahmadi-OFFICIAL/shared-types.git "$RUNNER_TEMP/shared-types" \
+            || git clone --depth 1 https://github.com/POLARIS-Ahmadi-OFFICIAL/shared-types.git "$RUNNER_TEMP/shared-types"
       - run: pytest tests/ -q --ignore=tests/test_mcp_orchestrator_logic.py
+        env:
+          POLARIS_SHARED_TYPES_DIR: ${{ runner.temp }}/shared-types
+          POLARIS_REQUIRE_SHARED_TYPES: "1"
       - run: ruff check app tests --ignore E501 || true
 
   docker:

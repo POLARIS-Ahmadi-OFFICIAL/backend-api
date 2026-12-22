@@ -1,15 +1,19 @@
 """FastAPI router — Literature Agent endpoints."""
 from __future__ import annotations
 
+import os
 import re
-from typing import Annotated
+import threading
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.auth import AuthUser
 from app.core.deps import get_current_user
-from app.tools.literature_agent_service import LiteratureAgentConfig, LiteratureAgentService
+from app.literature.schemas import EvidenceClaim, EvidencePacketFields
+from app.literature.service import get_literature_service
+from app.tools.literature_agent_service import LiteratureAgentService
 
 router = APIRouter()
 
@@ -20,27 +24,62 @@ def _validate_job_id(job_id: str) -> None:
     if not _JOB_ID_RE.match(job_id):
         raise HTTPException(status_code=400, detail="Invalid job_id format")
 
+# Concurrent queued/running jobs one user may own. System jobs never count.
+MAX_ACTIVE_JOBS_PER_USER = int(os.getenv("LITERATURE_AGENT_MAX_ACTIVE_JOBS_PER_USER", "3"))
+_LAUNCH_LOCK = threading.Lock()
+
 VALID_STAGES = {"extract_batch", "vision_pass", "sanitize_summaries", "integrate_and_model", "knowledge_graph", "evidence_packet"}
 VALID_EXTRACTION_PROFILES = {"none", "hypothesis_support", "general_literature", "pce_stability_modeling"}
 
 
 def get_service() -> LiteratureAgentService:
-    return LiteratureAgentService(LiteratureAgentConfig.load())
+    # The MCP tools share this instance; it is rebuilt when POLARIS_LITERATURE_CONFIG changes.
+    return get_literature_service()
+
+
+def _launch_for(user: AuthUser, svc: LiteratureAgentService, launch):
+    """Run launch() unless the user already has MAX_ACTIVE_JOBS_PER_USER active jobs."""
+    with _LAUNCH_LOCK:
+        active = [
+            job for job in svc.list_jobs(visible_to=user.id)
+            if job.owner_id == user.id and job.status in {"queued", "running"}
+        ]
+        if len(active) >= MAX_ACTIVE_JOBS_PER_USER:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"You already have {len(active)} active literature jobs "
+                    f"(limit {MAX_ACTIVE_JOBS_PER_USER}). Wait for one to finish or cancel one."
+                ),
+                headers={"Retry-After": "30"},
+            )
+        return launch()
+
+
+def _non_blank(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
 
 
 # ── Request / Response models ───────────────────────────────────────────────
 
 class LiteratureSearchRequest(BaseModel):
-    query: str
-    limit: int = 5
+    query: str = Field(max_length=2000)
+    limit: int = Field(default=5, ge=1, le=50)
+
+    _strip = field_validator("query")(_non_blank)
 
 
 class PaperHit(BaseModel):
     paper_slug: str
     title: str
     doi: str | None = None
-    score: int
+    score: float
     summary_excerpt: str
+    strong_relevance_passed: bool | None = None
+    evidence_scope: str | None = None
 
 
 class JobSummary(BaseModel):
@@ -53,38 +92,90 @@ class JobSummary(BaseModel):
 class JobDetail(JobSummary):
     log_tail: str
     return_code: int | None = None
+    owner: Literal["me", "system"]
+    can_cancel: bool
+
+
+class LiteratureHealth(BaseModel):
+    ok: bool
+    active_jobs: list[str]
+    path_checks: dict[str, bool]
+    errors: list[str] = []
+
+
+class StartStageResponse(BaseModel):
+    job_id: str
+    status: str
+
+
+class CancelJobResponse(BaseModel):
+    job_id: str
+    status: str
+
+
+class EvidencePacketResponse(EvidencePacketFields, extra="allow"):
+    pass
+
+
+class EvidenceJobResponse(BaseModel):
+    job_id: str
+    status: str
+    created_at: float
+    packet: EvidencePacketResponse | None = None
+
+
+def _visible_job(svc: LiteratureAgentService, job_id: str, user: AuthUser) -> dict:
+    """Job status for a job the caller may see; 404 otherwise (existence is not revealed)."""
+    _validate_job_id(job_id)
+    try:
+        status = svc.job_status(job_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Unknown job")
+    if status.get("owner_id") not in {None, user.id}:
+        raise HTTPException(status_code=404, detail="Unknown job")
+    return status
 
 
 class StartStageRequest(BaseModel):
     stage: str
-    search_query: str = "perovskite solar cell stability T80 retention"
-    max_papers: int = 100
+    search_query: str = Field(default="perovskite solar cell stability T80 retention", max_length=1000)
+    max_papers: int = Field(default=100, ge=1, le=1000)
     extraction_profile: str = "pce_stability_modeling"
-    family_gating: str = "strict"
+    family_gating: Literal["strict", "moderate", "off"] = "strict"
+
+    _strip = field_validator("search_query")(_non_blank)
 
 
 class EvidencePacketRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=4000)
     limit: int = 5
     max_chars: int = 16000
 
 
+class EvidenceJobRequest(BaseModel):
+    query: str = Field(max_length=4000)
+    limit: int = Field(default=5, ge=1, le=20)
+    max_chars: int = Field(default=16000, ge=1000, le=50000)
+
+    _strip = field_validator("query")(_non_blank)
+
+
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
-@router.get("/literature/health")
+@router.get("/literature/health", response_model=LiteratureHealth)
 def get_literature_health(
     user: Annotated[AuthUser, Depends(get_current_user)],
-) -> dict:
+) -> LiteratureHealth:
     try:
-        svc = get_service()
-        health = svc.health()
-        return {
-            "ok": health.get("ok", False),
-            "active_jobs": health.get("active_jobs", []),
-            "path_checks": health.get("path_checks", {}),
-        }
-    except Exception:
-        return {"ok": False, "active_jobs": [], "path_checks": {}}
+        health = get_service().health(visible_to=user.id)
+        return LiteratureHealth(
+            ok=health.get("ok", False),
+            active_jobs=health.get("active_jobs", []),
+            path_checks=health.get("path_checks", {}),
+            errors=health.get("errors", []),
+        )
+    except Exception as exc:
+        return LiteratureHealth(ok=False, active_jobs=[], path_checks={}, errors=[type(exc).__name__])
 
 
 @router.post("/literature/search", response_model=list[PaperHit])
@@ -94,10 +185,15 @@ def search_literature(
 ) -> list[PaperHit]:
     svc = get_service()
     hits = svc.search(body.query, limit=body.limit)
-    return [PaperHit(**h) for h in hits]
+    return [PaperHit.model_validate(h) for h in hits]
 
 
-@router.post("/literature/evidence_packet")
+@router.post(
+    "/literature/evidence_packet",
+    response_model=EvidencePacketResponse,
+    deprecated=True,
+    description="Blocks for up to 3 minutes. Prefer POST /literature/evidence_jobs.",
+)
 def get_literature_evidence_packet(
     body: EvidencePacketRequest,
     user: Annotated[AuthUser, Depends(get_current_user)],
@@ -112,12 +208,42 @@ def get_literature_evidence_packet(
     )
 
 
+@router.post(
+    "/literature/evidence_jobs",
+    response_model=StartStageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_literature_evidence_job(
+    body: EvidenceJobRequest,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+) -> dict:
+    svc = get_service()
+    job = _launch_for(
+        user, svc,
+        lambda: svc.start_evidence_job(body.query, body.limit, body.max_chars, owner_id=user.id),
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@router.get("/literature/evidence_jobs/{job_id}", response_model=EvidenceJobResponse)
+def get_literature_evidence_job(
+    job_id: str,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+) -> dict:
+    svc = get_service()
+    _visible_job(svc, job_id, user)
+    try:
+        return svc.evidence_job_result(job_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Unknown evidence job")
+
+
 @router.get("/literature/jobs", response_model=list[JobSummary])
 def list_literature_jobs(
     user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> list[JobSummary]:
     svc = get_service()
-    jobs = svc.list_jobs()
+    jobs = svc.list_jobs(limit=50, visible_to=user.id)
     return [
         JobSummary(
             job_id=j.job_id,
@@ -134,9 +260,8 @@ def get_literature_job(
     job_id: str,
     user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> JobDetail:
-    _validate_job_id(job_id)
-    svc = get_service()
-    status = svc.job_status(job_id)
+    status = _visible_job(get_service(), job_id, user)
+    is_mine = status.get("owner_id") == user.id
     return JobDetail(
         job_id=status["job_id"],
         stage=status["stage"],
@@ -144,10 +269,12 @@ def get_literature_job(
         created_at=status["created_at"],
         log_tail=status.get("log_tail", ""),
         return_code=status.get("return_code"),
+        owner="me" if is_mine else "system",
+        can_cancel=is_mine and status["status"] in {"queued", "running"},
     )
 
 
-@router.post("/literature/start_stage")
+@router.post("/literature/start_stage", response_model=StartStageResponse)
 def start_literature_stage(
     body: StartStageRequest,
     user: Annotated[AuthUser, Depends(get_current_user)],
@@ -163,7 +290,7 @@ def start_literature_stage(
             detail=f"Invalid extraction_profile '{body.extraction_profile}'. Must be one of: {sorted(VALID_EXTRACTION_PROFILES)}",
         )
     svc = get_service()
-    job = svc.start_stage(
+    job = _launch_for(user, svc, lambda: svc.start_stage(
         body.stage,
         request={
             "search_query": body.search_query,
@@ -172,16 +299,19 @@ def start_literature_stage(
             "family_gating": body.family_gating,
             "disable_google_drive": True,
         },
-    )
+        owner_id=user.id,
+    ))
     return {"job_id": job["job_id"], "status": job["status"]}
 
 
-@router.delete("/literature/jobs/{job_id}")
+@router.delete("/literature/jobs/{job_id}", response_model=CancelJobResponse)
 def cancel_literature_job(
     job_id: str,
     user: Annotated[AuthUser, Depends(get_current_user)],
 ) -> dict:
-    _validate_job_id(job_id)
     svc = get_service()
+    status = _visible_job(svc, job_id, user)
+    if status.get("owner_id") != user.id:
+        raise HTTPException(status_code=403, detail="System jobs cannot be cancelled from the API")
     result = svc.cancel_job(job_id)
     return {"job_id": result["job_id"], "status": result["status"]}

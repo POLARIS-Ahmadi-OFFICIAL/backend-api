@@ -6,7 +6,7 @@ from app.core.deps import get_current_user
 from app.core.auth import AuthUser
 from app.schemas.api_models import McpOrchestrateRequest, McpOrchestrateResponse
 from app.services.memory_service import get_memory_manager
-from app.watcher.orchestrator_mcp import OrchestratorService, SearchPapersRequest
+from app.mcp.controller_orchestrator import OrchestratorService, SearchPapersRequest
 
 router = APIRouter()
 

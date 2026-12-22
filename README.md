@@ -44,7 +44,7 @@ pytest tests/ -q
 ruff check app tests --ignore E501
 ```
 
-CI runs the same on every push and PR to `main`, plus a Docker build.
+CI runs the same on every push and PR to `main`, plus a Docker build. CI also clones [shared-types](https://github.com/POLARIS-Ahmadi-OFFICIAL/shared-types) (the same branch name if it exists, else `main`) so the API contract test runs; locally that test reads `../shared-types` and skips if it's missing. Set `POLARIS_REQUIRE_SHARED_TYPES=1` to make it fail instead.
 
 ## Database
 
@@ -89,16 +89,22 @@ The flow is **inherently multi-step** (clarify → explore → refine → synthe
 | `app/main.py` | FastAPI app factory |
 | `app/api/v1/` | REST routes (contract: [shared-types](https://github.com/POLARIS-Ahmadi-OFFICIAL/shared-types) `openapi/polaris-v1.yaml`) |
 | `app/agents/` | Hypothesis, experiment, analysis, curve-fitting, ML-models, watcher agents |
-| `app/tools/` | Agent tooling: LLM client, literature agent bridge, MCP orchestrator, phase-mapper runner |
+| `app/tools/` | Agent tooling: LLM client, literature agent bridge, phase-mapper runner |
+| `app/mcp/` | POLARIS MCP server and tools, in-memory client, HTTP transport, extraction controller client and orchestrator |
 | `app/graph/`, `app/llm/` | LangGraph workflows and LLM provider wiring |
 | `app/db/` | SQLAlchemy async engine (SQLite or Postgres) |
 | `app/services/`, `app/core/` | Business logic, config, auth |
 | `app/watcher/` | File watcher for incoming experiment data |
 | `literature_agent/` | LiteratureAgent pipeline (search, extraction, knowledge graph) |
+| `docs/literature-agent.md` | How the literature agent API, jobs, evidence packets and job cap work |
 | `migrations/` | Alembic migrations |
 | `tests/` | pytest |
 | `docs/superpowers/` | Design specs and implementation plans for major features |
 | `docs/archive/` | Historical docs (monolith migration, old Railway deploy) |
+
+## Literature agent
+
+Endpoints, job ownership, the per-user job cap (`LITERATURE_AGENT_MAX_ACTIVE_JOBS_PER_USER`, default 3), background evidence packets and data folders are documented in [docs/literature-agent.md](./docs/literature-agent.md). The December 2026 review of the workflow is in [docs/literature-agent-review-2026-12.md](./docs/literature-agent-review-2026-12.md). The literature evidence MCP tool and evidence-review skill, and the decisions behind them, are recorded in [docs/literature-mcp-tool-2026-12.md](./docs/literature-mcp-tool-2026-12.md).
 
 ## Auth
 

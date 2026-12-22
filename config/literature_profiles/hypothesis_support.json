@@ -1,0 +1,6 @@
+{
+  "description": "Evidence retrieval for the Hypothesis agent: the baseline retrieval limit.",
+  "limit": 5,
+  "max_chars": 3000,
+  "extraction_profile": "hypothesis_support"
+}

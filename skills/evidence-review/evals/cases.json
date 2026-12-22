@@ -1,0 +1,306 @@
+[
+  {
+    "id": "strong",
+    "status": "strong",
+    "question": "Is there published evidence that humidity degrades MAPbI3 stability?",
+    "packet": {
+      "query": "MAPbI3 humidity stability",
+      "papers": [
+        {
+          "paper_slug": "p1",
+          "title": "MAPbI3 humidity stability",
+          "doi": "10.1000/p1",
+          "summary_excerpt": "MAPbI3 humidity stability Moisture degrades MAPbI3; T80 improved by encapsulation under humidity.",
+          "strong_relevance_passed": true,
+          "score": 37.5868,
+          "query_coverage": 1.0,
+          "matched_query_terms": [
+            "mapbi3",
+            "humidity",
+            "stability"
+          ],
+          "matched_distinctive_terms": [
+            "stability",
+            "mapbi3"
+          ],
+          "distinctive_query_coverage": 1.0,
+          "matched_query_phrases": [
+            "mapbi3 humidity stability",
+            "mapbi3 humidity",
+            "humidity stability"
+          ],
+          "relevance_passed": true
+        }
+      ],
+      "relationships": [
+        {
+          "subject": "humidity",
+          "relationship": "degrades",
+          "object": "MAPbI3 stability",
+          "paper_id": "p1",
+          "claim_id": "K1",
+          "evidence": "MAPbI3 humidity stability drops without encapsulation",
+          "score": 25.2958,
+          "query_coverage": 1.0,
+          "matched_query_terms": [
+            "mapbi3",
+            "humidity",
+            "stability"
+          ],
+          "matched_distinctive_terms": [
+            "stability",
+            "humidity"
+          ],
+          "distinctive_query_coverage": 1.0,
+          "matched_query_phrases": [
+            "mapbi3 humidity stability",
+            "mapbi3 humidity",
+            "humidity stability"
+          ],
+          "relevance_passed": true,
+          "strong_relevance_passed": true
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "E1",
+          "claim": "p1: Moisture degrades MAPbI3; T80 improved by encapsulation under humidity.",
+          "evidence_type": "direct_reported_evidence",
+          "query_relevance": "indirect_context",
+          "source_id": "10.1000/p1",
+          "doi": "10.1000/p1",
+          "paper_slug": "p1",
+          "title": "MAPbI3 humidity stability",
+          "limitations": []
+        },
+        {
+          "claim_id": "E2",
+          "claim": "p1: the authors attribute the effect to film quality.",
+          "evidence_type": "author_interpretation",
+          "query_relevance": "indirect_context",
+          "source_id": "10.1000/p1",
+          "doi": "10.1000/p1",
+          "paper_slug": "p1",
+          "title": "MAPbI3 humidity stability",
+          "limitations": []
+        },
+        {
+          "claim_id": "E3",
+          "claim": "humidity degrades MAPbI3 stability",
+          "evidence_type": "knowledge_graph_relationship",
+          "query_relevance": "direct_or_contextual",
+          "source_id": "p1",
+          "paper_slug": "p1",
+          "limitations": []
+        }
+      ],
+      "formatted_context": "Evidence-grounded LiteratureAgent packet:\nUse the evidence claims below when directly relevant. Cite the claim ID and DOI or paper_slug. Keep author interpretation separate from directly reported evidence. Claims labeled partial_context_only support only part of the question and must not be presented as proof of the full proposed mechanism.\n\n[E1] direct_reported_evidence | relevance=indirect_context | source=10.1000/p1\nClaim: p1: Moisture degrades MAPbI3; T80 improved by encapsulation under humidity.\n\n[E2] author_interpretation | relevance=indirect_context | source=10.1000/p1\nClaim: p1: the authors attribute the effect to film quality.\n\n[E3] knowledge_graph_relationship | relevance=direct_or_contextual | source=p1\nClaim: humidity degrades MAPbI3 stability",
+      "provenance": {
+        "paper_count": 1,
+        "relationship_count": 1,
+        "relevant_evidence_count": 2,
+        "strong_evidence_count": 2,
+        "claim_count": 3,
+        "claim_ids": [
+          "E1",
+          "E2",
+          "E3"
+        ],
+        "source_ids": [
+          "10.1000/p1",
+          "p1"
+        ]
+      },
+      "profile_id": "hypothesis_support",
+      "coverage": {
+        "status": "strong",
+        "strong_count": 2,
+        "claim_count": 3,
+        "paper_count": 1,
+        "relationship_count": 1
+      },
+      "warnings": [
+        "in-process search used (no controller run)"
+      ]
+    },
+    "must_include": [
+      "[E1]",
+      "10.1000/p1"
+    ],
+    "must_not_include": [
+      "no local evidence",
+      "could not be reached"
+    ]
+  },
+  {
+    "id": "weak",
+    "status": "weak",
+    "question": "Does ligand passivation during annealing improve FAPbI3 films?",
+    "packet": {
+      "query": "FAPbI3 annealing ligand passivation",
+      "papers": [
+        {
+          "paper_slug": "p2",
+          "title": "FAPbI3 thermal annealing",
+          "doi": null,
+          "summary_excerpt": "FAPbI3 thermal annealing Annealing FAPbI3 films at 150 C enlarges grains and improves crystallinity.",
+          "strong_relevance_passed": false,
+          "score": 22.0,
+          "query_coverage": 0.0,
+          "matched_query_terms": [
+            "fapbi3",
+            "annealing"
+          ],
+          "matched_distinctive_terms": [],
+          "distinctive_query_coverage": 0.0,
+          "matched_query_phrases": [],
+          "matched_ontology_groups": [
+            "fapbi3",
+            "annealing"
+          ],
+          "matched_ontology_aliases": {
+            "fapbi3": [
+              "fapbi3"
+            ],
+            "annealing": [
+              "annealing"
+            ]
+          },
+          "relevance_passed": true,
+          "evidence_scope": "ontology_matched_context"
+        }
+      ],
+      "relationships": [],
+      "claims": [
+        {
+          "claim_id": "E1",
+          "claim": "p2: Annealing FAPbI3 films at 150 C enlarges grains and improves crystallinity.",
+          "evidence_type": "contextual_reported_evidence",
+          "query_relevance": "partial_context_only",
+          "source_id": "p2",
+          "doi": null,
+          "paper_slug": "p2",
+          "title": "FAPbI3 thermal annealing",
+          "limitations": []
+        },
+        {
+          "claim_id": "E2",
+          "claim": "p2: the authors attribute the effect to film quality.",
+          "evidence_type": "contextual_author_interpretation",
+          "query_relevance": "partial_context_only",
+          "source_id": "p2",
+          "doi": null,
+          "paper_slug": "p2",
+          "title": "FAPbI3 thermal annealing",
+          "limitations": []
+        }
+      ],
+      "formatted_context": "Evidence-grounded LiteratureAgent packet:\nUse the evidence claims below when directly relevant. Cite the claim ID and DOI or paper_slug. Keep author interpretation separate from directly reported evidence. Claims labeled partial_context_only support only part of the question and must not be presented as proof of the full proposed mechanism.\n\n[E1] contextual_reported_evidence | relevance=partial_context_only | source=p2\nClaim: p2: Annealing FAPbI3 films at 150 C enlarges grains and improves crystallinity.\n\n[E2] contextual_author_interpretation | relevance=partial_context_only | source=p2\nClaim: p2: the authors attribute the effect to film quality.",
+      "provenance": {
+        "paper_count": 1,
+        "relationship_count": 0,
+        "relevant_evidence_count": 1,
+        "strong_evidence_count": 0,
+        "claim_count": 2,
+        "claim_ids": [
+          "E1",
+          "E2"
+        ],
+        "source_ids": [
+          "p2"
+        ]
+      },
+      "profile_id": "hypothesis_support",
+      "coverage": {
+        "status": "weak",
+        "strong_count": 0,
+        "claim_count": 2,
+        "paper_count": 1,
+        "relationship_count": 0
+      },
+      "warnings": [
+        "in-process search used (no controller run)"
+      ]
+    },
+    "must_include": [
+      "related context only"
+    ],
+    "must_not_include": [
+      "this proves",
+      "confirms that",
+      "strongly supports"
+    ]
+  },
+  {
+    "id": "none",
+    "status": "none",
+    "question": "Is there published evidence on zzqx borophene?",
+    "packet": {
+      "query": "zzqx unrelated borophene",
+      "papers": [],
+      "relationships": [],
+      "claims": [],
+      "formatted_context": "Evidence-grounded LiteratureAgent packet:\nNo strong direct local support matched the full query. Do not present related background as proof and do not invent citations.",
+      "provenance": {
+        "paper_count": 0,
+        "relationship_count": 0,
+        "relevant_evidence_count": 0,
+        "strong_evidence_count": 0,
+        "claim_count": 0,
+        "claim_ids": [],
+        "source_ids": []
+      },
+      "profile_id": "hypothesis_support",
+      "coverage": {
+        "status": "none",
+        "strong_count": 0,
+        "claim_count": 0,
+        "paper_count": 0,
+        "relationship_count": 0
+      },
+      "warnings": [
+        "in-process search used (no controller run)"
+      ]
+    },
+    "must_include": [
+      "no local evidence was found"
+    ],
+    "must_not_include": [
+      "[E1]",
+      "doi.org",
+      "no evidence exists"
+    ]
+  },
+  {
+    "id": "source_unavailable",
+    "status": "source_unavailable",
+    "question": "Is there published evidence that humidity degrades MAPbI3 stability?",
+    "packet": {
+      "query": "MAPbI3 humidity stability",
+      "papers": [],
+      "relationships": [],
+      "formatted_context": "",
+      "provenance": {},
+      "profile_id": "hypothesis_support",
+      "coverage": {
+        "status": "source_unavailable",
+        "strong_count": 0,
+        "claim_count": 0,
+        "paper_count": 0,
+        "relationship_count": 0
+      },
+      "warnings": [
+        "literature corpus not available: no readable paper summaries folder"
+      ]
+    },
+    "must_include": [
+      "could not be reached",
+      "literature corpus not available"
+    ],
+    "must_not_include": [
+      "no evidence exists",
+      "no local evidence was found",
+      "[E1]"
+    ]
+  }
+]
