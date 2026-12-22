@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 
 COPY pyproject.toml README.md ./
 COPY app ./app
+COPY config/literature_profiles ./config/literature_profiles
 COPY init_db.py ./
 COPY migrations ./migrations
 COPY alembic.ini ./
