@@ -1,0 +1,6 @@
+{
+  "description": "Same as hypothesis_support with a wider retrieval limit, for comparison on a fixed corpus.",
+  "limit": 10,
+  "max_chars": 3000,
+  "extraction_profile": "hypothesis_support"
+}
