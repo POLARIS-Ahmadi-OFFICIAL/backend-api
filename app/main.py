@@ -12,7 +12,12 @@ from app.api.v1 import api_router  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.graph.checkpointer import close_checkpointer, init_checkpointer  # noqa: E402
 from app.graph.pipeline import init_pipeline  # noqa: E402
+from app.mcp.http import create_mcp_http_app  # noqa: E402
 from app.services.memory_service import get_memory_manager  # noqa: E402
+
+
+# The POLARIS MCP server over streamable HTTP, for outside agent apps.
+mcp_http_app = create_mcp_http_app()
 
 
 @asynccontextmanager
@@ -20,7 +25,8 @@ async def lifespan(app: FastAPI):
     get_memory_manager()
     cp = await init_checkpointer()
     init_pipeline(cp)
-    yield
+    async with mcp_http_app.session_manager.run():
+        yield
     await close_checkpointer()
 
 
@@ -35,6 +41,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(api_router, prefix=settings.api_prefix)
+    app.mount("/mcp", mcp_http_app)
     return app
 
 
