@@ -15,6 +15,7 @@ import subprocess
 import time
 import uuid
 from dataclasses import asdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -721,3 +722,17 @@ class LiteratureAgentService:
         return LiteratureJob(**json.loads(path.read_text(encoding="utf-8")))
 
     _log_tail = staticmethod(_log_tail)
+
+
+@lru_cache(maxsize=1)
+def _service_for_config(config_path: str | None) -> LiteratureAgentService:
+    return LiteratureAgentService(LiteratureAgentConfig.load())
+
+
+def get_literature_service() -> LiteratureAgentService:
+    """The process-wide service, shared by the REST API and the MCP tools.
+
+    It is rebuilt only when `POLARIS_LITERATURE_CONFIG` changes (tests and the
+    desktop shell set it).
+    """
+    return _service_for_config(os.getenv("POLARIS_LITERATURE_CONFIG"))

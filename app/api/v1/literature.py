@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import re
 import threading
-from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,7 +12,8 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.auth import AuthUser
 from app.core.deps import get_current_user
 from app.literature.schemas import EvidenceClaim, EvidencePacketFields
-from app.tools.literature_agent_service import LiteratureAgentConfig, LiteratureAgentService
+from app.literature.service import get_literature_service
+from app.tools.literature_agent_service import LiteratureAgentService
 
 router = APIRouter()
 
@@ -32,14 +32,9 @@ VALID_STAGES = {"extract_batch", "vision_pass", "sanitize_summaries", "integrate
 VALID_EXTRACTION_PROFILES = {"none", "hypothesis_support", "general_literature", "pce_stability_modeling"}
 
 
-@lru_cache(maxsize=1)
-def _cached_service(config_env: str | None) -> LiteratureAgentService:
-    return LiteratureAgentService(LiteratureAgentConfig.load())
-
-
 def get_service() -> LiteratureAgentService:
-    # Rebuild only if the config pointer changes (tests and the desktop shell set it).
-    return _cached_service(os.getenv("POLARIS_LITERATURE_CONFIG"))
+    # The MCP tools share this instance; it is rebuilt when POLARIS_LITERATURE_CONFIG changes.
+    return get_literature_service()
 
 
 def _launch_for(user: AuthUser, svc: LiteratureAgentService, launch):
