@@ -76,6 +76,18 @@ class PolarisOrchestrator:
         except McpTransportError as exc:
             logger.warning("MCP evidence call failed; calling the literature agent directly: %s", exc)
             return self.agents[task.agent_id].execute_task(task)
+        if packet.coverage.status == "source_unavailable":
+            reason = "; ".join(packet.warnings) or "literature source unavailable"
+            logger.warning("Literature source unavailable: %s", reason)
+            # A readable corpus means the service raised. A missing one still completes with an empty packet.
+            if self.agents[task.agent_id].corpus_available():
+                return AgentResult(
+                    task_id=task.task_id,
+                    agent_id=task.agent_id,
+                    action=task.action,
+                    status="failed",
+                    error=reason,
+                )
         return AgentResult(
             task_id=task.task_id,
             agent_id=task.agent_id,

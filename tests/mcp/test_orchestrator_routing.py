@@ -87,6 +87,31 @@ def test_tool_error_fails_without_fallback(svc, monkeypatch):
     assert calls == []
 
 
+def _logged_warnings(caplog):
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def test_service_failure_fails_and_is_logged(svc, monkeypatch, caplog):
+    def broken(query, limit=5, max_chars=16000):
+        raise OSError("corpus broke")
+
+    monkeypatch.setattr(svc, "write_evidence_packet", broken)
+    with caplog.at_level(logging.WARNING):
+        r = PolarisOrchestrator().dispatch(_evidence_task())
+    assert r.status == "failed" and r.error == "OSError('corpus broke')"
+    warnings = _logged_warnings(caplog)
+    assert len(warnings) == 1 and "corpus broke" in warnings[0]
+
+
+def test_missing_corpus_completes_and_is_logged(svc, monkeypatch, caplog):
+    monkeypatch.setattr(svc, "corpus_available", lambda: False)
+    with caplog.at_level(logging.WARNING):
+        r = PolarisOrchestrator().dispatch(_evidence_task())
+    assert r.status == "completed" and r.data["coverage"]["status"] == "source_unavailable"
+    warnings = _logged_warnings(caplog)
+    assert len(warnings) == 1 and "literature corpus not available" in warnings[0]
+
+
 def test_other_actions_bypass_mcp(svc, monkeypatch):
     monkeypatch.setattr(MCP_CALL, _raising(AssertionError("MCP must not be called")))
     monkeypatch.setattr(svc, "job_status", lambda job_id: {"job_id": job_id, "status": "completed"})
