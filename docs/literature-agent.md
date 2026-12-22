@@ -2,7 +2,7 @@
 
 The literature agent searches the local paper corpus, runs extraction stages as background jobs and builds evidence packets for the hypothesis agent. The backend owns it: web, desktop and mobile only call the `/api/v1/literature` endpoints. Agents, inside POLARIS or outside it, can also read evidence through the [MCP tool](#mcp-tool-and-skill).
 
-For the extraction pipeline itself (stages, models, knowledge graph), see [`literature_agent/docs/README_LITERATURE_AGENT_PIPELINE.md`](../literature_agent/docs/README_LITERATURE_AGENT_PIPELINE.md). For the December 2026 review that produced this setup, see [literature-agent-review-2026-12.md](./literature-agent-review-2026-12.md).
+For the extraction pipeline itself (stages, models, knowledge graph), see [`literature_agent/docs/README_LITERATURE_AGENT_PIPELINE.md`](../literature_agent/docs/README_LITERATURE_AGENT_PIPELINE.md). For the December 2026 review that produced this setup, see [literature-agent-review-2026-12.md](./literature-agent-review-2026-12.md). For the record of how the MCP tool and skill were built, the decisions behind them and what is still open, see [literature-mcp-tool-2026-12.md](./literature-mcp-tool-2026-12.md).
 
 ## How it fits together
 

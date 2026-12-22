@@ -104,7 +104,7 @@ The flow is **inherently multi-step** (clarify → explore → refine → synthe
 
 ## Literature agent
 
-Endpoints, job ownership, the per-user job cap (`LITERATURE_AGENT_MAX_ACTIVE_JOBS_PER_USER`, default 3), background evidence packets and data folders are documented in [docs/literature-agent.md](./docs/literature-agent.md). The December 2026 review of the workflow is in [docs/literature-agent-review-2026-12.md](./docs/literature-agent-review-2026-12.md).
+Endpoints, job ownership, the per-user job cap (`LITERATURE_AGENT_MAX_ACTIVE_JOBS_PER_USER`, default 3), background evidence packets and data folders are documented in [docs/literature-agent.md](./docs/literature-agent.md). The December 2026 review of the workflow is in [docs/literature-agent-review-2026-12.md](./docs/literature-agent-review-2026-12.md). The literature evidence MCP tool and evidence-review skill, and the decisions behind them, are recorded in [docs/literature-mcp-tool-2026-12.md](./docs/literature-mcp-tool-2026-12.md).
 
 ## Auth
 
