@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     literature_mcp_endpoint: str = "http://127.0.0.1:8000/mcp"
     # Host headers the /mcp endpoint accepts (DNS-rebinding protection). "host:*"
     # allows any port. Deployments add their public domain via MCP_ALLOWED_HOSTS.
-    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*"
+    # Ignored when auth_disabled: /mcp then accepts loopback hosts only.
+    mcp_allowed_hosts: str = "localhost,127.0.0.1,localhost:*,127.0.0.1:*"
     watcher_port: int = 8765
 
     smtp_host: str = "smtp.mail.me.com"

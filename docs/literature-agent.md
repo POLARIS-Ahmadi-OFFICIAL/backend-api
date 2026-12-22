@@ -78,8 +78,8 @@ A profile is one JSON file in `config/literature_profiles/`; the file name is th
 ### Connecting an outside app
 
 - **URL:** `https://<your-domain>/mcp/` (streamable HTTP), or `http://localhost:<port>/mcp/` locally. Keep the trailing slash: `/mcp` answers with a 307 redirect.
-- **Auth:** send `Authorization: Bearer <Supabase session JWT>`. Session tokens expire within hours, so the app needs a fresh one after that. Long-lived API keys are a later phase. With auth disabled on the backend, no token is needed, as for the REST API.
-- **Allowed hosts:** DNS-rebinding protection is on. A deployment must list its domain in `MCP_ALLOWED_HOSTS` (comma-separated; default `localhost:*,127.0.0.1:*`). Setting it replaces the default. `example.org` matches a request with no port in its `Host` header (the usual case on 80 and 443); `example.org:*` matches any explicit port.
+- **Auth:** send `Authorization: Bearer <Supabase session JWT>`. Session tokens expire within hours, so the app needs a fresh one after that. Long-lived API keys are a later phase. With auth disabled on the backend, no token is needed, but `/mcp` is then loopback-only: it accepts only `localhost` / `127.0.0.1` in the `Host` header and ignores `MCP_ALLOWED_HOSTS`. This checks the header, not the network.
+- **Allowed hosts:** DNS-rebinding protection is on. A deployment must list its domain in `MCP_ALLOWED_HOSTS` (comma-separated; default `localhost,127.0.0.1,localhost:*,127.0.0.1:*`). Setting it replaces the default. `example.org` matches a request with no port in its `Host` header (the usual case on 80 and 443); `example.org:*` matches any explicit port.
 
 ### Deployment notes
 
@@ -160,7 +160,7 @@ The original corpus stays searchable read-only, and its paper metadata is merged
 |---|---|---|
 | `POLARIS_LITERATURE_CONFIG` | bundled config | Literature config file to load |
 | `POLARIS_LITERATURE_PROFILES_DIR` | `config/literature_profiles` | Folder of study profiles |
-| `MCP_ALLOWED_HOSTS` | `localhost:*,127.0.0.1:*` | Host headers `/mcp` accepts |
+| `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,localhost:*,127.0.0.1:*` | Host headers `/mcp` accepts (with auth on) |
 | `LITERATURE_MCP_ENDPOINT` | `http://127.0.0.1:8000/mcp` | The extraction controller's MCP server (not POLARIS's) |
 | `POLARIS_DATA_DIR` | platform folder above | Where unwritable folders are moved |
 | `LITERATURE_AGENT_MAX_ACTIVE_JOBS_PER_USER` | `3` | Job cap per user |

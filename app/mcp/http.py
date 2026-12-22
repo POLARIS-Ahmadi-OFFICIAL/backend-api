@@ -4,9 +4,12 @@ that `app.main` mounts at /mcp, so outside agent apps (Claude Desktop, Claude Co
 CrewAI) can reach it over streamable HTTP. It applies the same bearer check as the
 REST API (Supabase JWT, `auth_disabled` honored) and the SDK's DNS-rebinding
 protection, with allowed Host headers taken from `settings.mcp_allowed_hosts`.
+With auth disabled it accepts only loopback Host and Origin values.
 """
 
 from __future__ import annotations
+
+import logging
 
 import jwt
 from fastapi import HTTPException
@@ -19,6 +22,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.core.auth import AuthUser, verify_supabase_jwt
 from app.core.config import Settings, get_settings
 from app.mcp.server import polaris
+
+logger = logging.getLogger(__name__)
+
+_LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "localhost:*", "127.0.0.1:*"]
 
 
 class BearerAuthMiddleware:
@@ -54,7 +61,8 @@ class BearerAuthMiddleware:
 
 
 def _transport_security(settings: Settings) -> TransportSecuritySettings:
-    hosts = settings.mcp_allowed_hosts_list
+    # Without auth, ignore MCP_ALLOWED_HOSTS so a configured public domain stays closed.
+    hosts = _LOOPBACK_HOSTS if settings.auth_disabled else settings.mcp_allowed_hosts_list
     # Browsers send Origin as scheme://host[:port]; allow both schemes for each host.
     origins = [f"{scheme}://{host}" for host in hosts for scheme in ("http", "https")]
     return TransportSecuritySettings(
@@ -70,6 +78,8 @@ def create_mcp_http_app(settings: Settings | None = None) -> BearerAuthMiddlewar
     `async with mcp_app.session_manager.run(): yield`.
     """
     settings = settings or get_settings()
+    if settings.auth_disabled:
+        logger.warning("/mcp is loopback-only because auth is disabled (MCP_ALLOWED_HOSTS is ignored)")
     polaris.settings.transport_security = _transport_security(settings)
     # streamable_http_app() creates the session manager only when none exists, so
     # clear the previous one to give this app its own.

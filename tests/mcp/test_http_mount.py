@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from app.core.auth import AuthUser
 from app.core.config import Settings
 from app.literature.profiles import load_profile
 from app.mcp.http import create_mcp_http_app
@@ -126,17 +127,42 @@ def test_disallowed_host_rejected():
     assert response.status_code == 421
 
 
-def test_configured_host_allowed():
+def test_configured_host_allowed(monkeypatch):
+    import app.mcp.http as http_module
+
+    monkeypatch.setattr(http_module, "verify_supabase_jwt", lambda token, settings: AuthUser(id="u1", email="u@x"))
+    app = _host_app(_settings(mcp_allowed_hosts="polaris.example.com"))
+    headers = {**MCP_HEADERS, "Authorization": "Bearer stub"}
+    with TestClient(app, base_url="https://polaris.example.com") as test_client:
+        response = test_client.post("/mcp/", json=INIT, headers=headers)
+    assert response.status_code == 200
+
+
+def test_auth_disabled_rejects_configured_non_loopback_host(caplog):
     app = _host_app(_settings(auth_disabled=True, mcp_allowed_hosts="polaris.example.com"))
     with TestClient(app, base_url="https://polaris.example.com") as test_client:
         response = test_client.post("/mcp/", json=INIT, headers=MCP_HEADERS)
+    assert response.status_code == 421
+    warnings = [r for r in caplog.records if r.name == "app.mcp.http" and r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "loopback" in warnings[0].getMessage()
+
+
+@pytest.mark.parametrize("auth_disabled", [True, False])
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])
+def test_bare_loopback_host_allowed(auth_disabled, host):
+    app = _host_app(_settings(auth_disabled=auth_disabled))
+    token = jwt.encode({"sub": "u1", "aud": "authenticated"}, SECRET, algorithm="HS256")
+    headers = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+    with TestClient(app, base_url=f"http://{host}") as test_client:
+        response = test_client.post("/mcp/", json=INIT, headers=headers)
     assert response.status_code == 200
 
 
 def test_allowed_hosts_setting_parses_list():
     settings = Settings(mcp_allowed_hosts=" a.example.com , localhost:* ,")
     assert settings.mcp_allowed_hosts_list == ["a.example.com", "localhost:*"]
-    assert Settings().mcp_allowed_hosts_list == ["localhost:*", "127.0.0.1:*"]
+    assert Settings().mcp_allowed_hosts_list == ["localhost", "127.0.0.1", "localhost:*", "127.0.0.1:*"]
 
 
 async def test_external_call_uses_in_process_path_and_spawns_nothing(svc, tmp_path, monkeypatch):
