@@ -1,7 +1,7 @@
 """Evidence packet assembly. This module owns turning retrieved papers and
 relationships into citable claims with a formatted context block, loading the
-per-paper summary JSON those claims come from, and locating the newest packet a
-controller run wrote to disk.
+per-paper summary JSON those claims come from, rating how well a packet covers
+its query, and locating the newest packet a controller run wrote to disk.
 """
 
 from __future__ import annotations
@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+
+from app.literature.schemas import CoverageStatus, EvidenceCoverage
 
 
 def _as_text_list(value: Any) -> list[str]:
@@ -127,6 +129,35 @@ def _enrich_evidence_packet(packet: dict[str, Any], max_chars: int = 16000) -> d
     provenance["claim_ids"] = [claim["claim_id"] for claim in claims]
     provenance["source_ids"] = list(dict.fromkeys(claim["source_id"] for claim in claims))
     return packet
+
+
+def compute_coverage(packet: dict[str, Any], corpus_ok: bool) -> EvidenceCoverage:
+    """Rate a packet. `corpus_ok` is False when the corpus could not be read."""
+    provenance = packet.get("provenance") or {}
+
+    def count(provenance_key: str, list_key: str) -> int:
+        value = provenance.get(provenance_key)
+        return int(value) if value is not None else len(packet.get(list_key) or [])
+
+    strong_count = int(provenance.get("strong_evidence_count") or 0)
+    paper_count = count("paper_count", "papers")
+    relationship_count = count("relationship_count", "relationships")
+    status: CoverageStatus
+    if not corpus_ok:
+        status = "source_unavailable"
+    elif strong_count >= 1:
+        status = "strong"
+    elif paper_count or relationship_count:
+        status = "weak"
+    else:
+        status = "none"
+    return EvidenceCoverage(
+        status=status,
+        strong_count=strong_count,
+        claim_count=count("claim_count", "claims"),
+        paper_count=paper_count,
+        relationship_count=relationship_count,
+    )
 
 
 def _latest_evidence_packet(out_dir: Path) -> Path | None:

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.auth import AuthUser
 from app.core.deps import get_current_user
+from app.literature.schemas import EvidenceClaim, EvidencePacketFields
 from app.tools.literature_agent_service import LiteratureAgentConfig, LiteratureAgentService
 
 router = APIRouter()
@@ -117,25 +118,8 @@ class CancelJobResponse(BaseModel):
     status: str
 
 
-class EvidenceClaim(BaseModel, extra="allow"):
-    claim_id: str
-    claim: str
-    evidence_type: str
-    query_relevance: str
-    source_id: str
-    doi: str | None = None
-    paper_slug: str | None = None
-    title: str | None = None
-    limitations: list[str] = []
-
-
-class EvidencePacketResponse(BaseModel, extra="allow"):
-    query: str
-    papers: list[dict] = []
-    relationships: list[dict] = []
-    claims: list[EvidenceClaim] = []
-    formatted_context: str
-    provenance: dict = {}
+class EvidencePacketResponse(EvidencePacketFields, extra="allow"):
+    pass
 
 
 class EvidenceJobResponse(BaseModel):

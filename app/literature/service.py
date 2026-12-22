@@ -97,6 +97,12 @@ class LiteratureAgentService:
             ],
         }
 
+    def corpus_available(self) -> bool:
+        """True if there is a readable summaries folder to search (working or seed)."""
+        roots = [self.config.work_dir, self.config.seed_work_dir]
+        summaries = [Path(root) / "paper_summaries_text" for root in roots if root]
+        return any(path.is_dir() and os.access(path, os.R_OK | os.X_OK) for path in summaries)
+
     def build_command(self, stage: str, request: dict[str, Any] | None = None) -> list[str]:
         if stage not in STAGES:
             raise ValueError(f"Unsupported stage: {stage}")
