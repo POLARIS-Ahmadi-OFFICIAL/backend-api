@@ -2,7 +2,7 @@
 
 This is the record of the first step of the POLARIS tools-and-skills migration. It covers what was built, why, the decisions behind it, how it was tested, and what is still open. For how to use the tool day to day, see [literature-agent.md → MCP tool and skill](./literature-agent.md#mcp-tool-and-skill).
 
-- **Branch:** built on `feat/literature-mcp-tool`, merged into `fix/literature-agent-workflow` on 2026-12-21 (`15bf725..0b5099a`). Not yet on `main`.
+- **Branch:** built on `feat/literature-mcp-tool`, merged into `fix/literature-agent-workflow` on 2026-12-21 (`15bf725..0b5099a`), then into `main` the same day (`4e46142`).
 - **Design spec:** [`docs/superpowers/specs/2026-12-21-literature-mcp-tool-design.md`](./superpowers/specs/2026-12-21-literature-mcp-tool-design.md)
 - **Implementation plan:** [`docs/superpowers/plans/2026-12-21-literature-mcp-tool.md`](./superpowers/plans/2026-12-21-literature-mcp-tool.md)
 - **Source requirements:** the team document *POLARIS MCP Tools and Skills*, section "The first implementation exercise".
