@@ -1,12 +1,22 @@
-"""Small first-class agent registry/orchestrator for the current POLARIS codebase."""
+"""Small first-class agent registry/orchestrator for the current POLARIS codebase.
+
+This module owns `PolarisOrchestrator`: it routes an `AgentTask` to a registered
+agent and decides when thin literature evidence triggers more retrieval. The
+literature agent's `evidence_packet` action goes through the POLARIS MCP tool;
+every other action calls the agent directly.
+"""
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any, Protocol
 
+from app.literature import service as literature_service
+from app.mcp.client import McpTransportError, get_evidence_in_memory
 from app.tools.agent_contract import AgentResult, AgentTask
-from app.tools.literature_agent_service import LiteratureAgentService
+
+logger = logging.getLogger(__name__)
 
 
 class PolarisAgent(Protocol):
@@ -16,7 +26,7 @@ class PolarisAgent(Protocol):
 class PolarisOrchestrator:
     def __init__(self):
         self.agents: dict[str, PolarisAgent] = {}
-        self.register("literature_agent", LiteratureAgentService())
+        self.register("literature_agent", literature_service.get_literature_service())
 
     def register(self, agent_id: str, agent: PolarisAgent) -> None:
         self.agents[agent_id] = agent
@@ -33,6 +43,13 @@ class PolarisOrchestrator:
                 error=f"Unknown POLARIS agent: {task.agent_id}",
             )
         try:
+            # The MCP tool only reads the shared service, so a custom-registered agent is called directly.
+            if (
+                task.agent_id == "literature_agent"
+                and task.action == "evidence_packet"
+                and agent is literature_service.get_literature_service()
+            ):
+                return self._evidence_via_mcp(task)
             return agent.execute_task(task)
         except Exception as exc:
             return AgentResult(
@@ -42,6 +59,30 @@ class PolarisOrchestrator:
                 status="failed",
                 error=repr(exc),
             )
+
+    def _evidence_via_mcp(self, task: AgentTask) -> AgentResult:
+        """Fetch evidence with `literature_get_evidence`, or directly if the MCP session fails.
+
+        The tool sizes the context from its study profile, so the task's `max_chars`
+        applies only to the direct fallback. `McpToolError` is left to `dispatch`,
+        which reports it as a failed result.
+        """
+        try:
+            packet = get_evidence_in_memory(
+                str(task.payload.get("query", "")),
+                profile_id="hypothesis_support",
+                limit=task.payload.get("limit"),
+            )
+        except McpTransportError as exc:
+            logger.warning("MCP evidence call failed; calling the literature agent directly: %s", exc)
+            return self.agents[task.agent_id].execute_task(task)
+        return AgentResult(
+            task_id=task.task_id,
+            agent_id=task.agent_id,
+            action=task.action,
+            status="completed",
+            data=packet.to_service_dict(),
+        )
 
     def literature_evidence(
         self,

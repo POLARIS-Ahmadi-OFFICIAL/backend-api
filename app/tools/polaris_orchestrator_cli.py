@@ -5,7 +5,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# The backend root, not app/: with app/ on the path, app/mcp would shadow the `mcp` package.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.tools.agent_contract import AgentTask  # noqa: E402
 from app.tools.polaris_orchestrator import PolarisOrchestrator  # noqa: E402
