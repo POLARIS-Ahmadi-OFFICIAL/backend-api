@@ -16,12 +16,14 @@ from typing import Annotated
 import anyio
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import Field
 
 from app.literature import service as literature_service
 from app.literature.profiles import load_profile
 from app.literature.schemas import EvidencePacket
 
 MAX_LIMIT = 20
+MAX_QUERY_CHARS = 4000  # same cap as the REST API
 EXTERNAL_SEARCH_WARNING = "in-process search used (no controller run)"
 CORPUS_MISSING_WARNING = "literature corpus not available: no readable paper summaries folder"
 
@@ -36,6 +38,8 @@ def get_evidence(
     query: str, profile_id: str = "hypothesis_support", limit: int | None = None, *, external: bool
 ) -> EvidencePacket:
     """Retrieve an evidence packet. `external` is True for callers outside POLARIS."""
+    if len(query or "") > MAX_QUERY_CHARS:
+        raise ValueError(f"query must be at most {MAX_QUERY_CHARS} characters")
     query = (query or "").strip()
     if not query:
         raise ValueError("query is required")
@@ -62,7 +66,7 @@ def register(server: FastMCP) -> None:
     """Add the literature tools to `server`."""
 
     async def literature_get_evidence(
-        query: str,
+        query: Annotated[str, Field(max_length=MAX_QUERY_CHARS)],
         profile_id: str = "hypothesis_support",
         limit: int | None = None,
         *,

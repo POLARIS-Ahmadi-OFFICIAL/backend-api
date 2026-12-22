@@ -36,7 +36,7 @@ def _run_in_fresh_thread(coroutine_factory):
 
 def _session(timeout: float):
     return create_connected_server_and_client_session(
-        polaris._mcp_server, read_timeout_seconds=timedelta(seconds=timeout)
+        polaris, read_timeout_seconds=timedelta(seconds=timeout)
     )
 
 

@@ -38,7 +38,7 @@ dependencies = [
   "PyMuPDF",
   "pdfplumber",
   "pytesseract",
-  "mcp>=1.10,<2",
+  "mcp>=1.30,<2",
   "json-repair",
   "google-api-python-client",
   "google-auth-oauthlib",

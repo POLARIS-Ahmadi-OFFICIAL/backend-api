@@ -70,7 +70,8 @@ def build_fixture_service(tmp_path: Path) -> LiteratureAgentService:
     )
     return LiteratureAgentService(LiteratureAgentConfig(
         controller=str(controller), job_dir=str(tmp_path / "jobs"), work_dir=str(work),
-        knowledge_graph_out_dir=str(tmp_path / "kg"), ontology_path=str(tmp_path / "none.json"),
+        knowledge_graph_out_dir=str(tmp_path / "kg"), integration_out_dir=str(tmp_path / "integration"),
+        model_out_dir=str(tmp_path / "models"), ontology_path=str(tmp_path / "none.json"),
     ))
 
 

@@ -89,7 +89,8 @@ The flow is **inherently multi-step** (clarify → explore → refine → synthe
 | `app/main.py` | FastAPI app factory |
 | `app/api/v1/` | REST routes (contract: [shared-types](https://github.com/POLARIS-Ahmadi-OFFICIAL/shared-types) `openapi/polaris-v1.yaml`) |
 | `app/agents/` | Hypothesis, experiment, analysis, curve-fitting, ML-models, watcher agents |
-| `app/tools/` | Agent tooling: LLM client, literature agent bridge, MCP orchestrator, phase-mapper runner |
+| `app/tools/` | Agent tooling: LLM client, literature agent bridge, phase-mapper runner |
+| `app/mcp/` | POLARIS MCP server and tools, in-memory client, HTTP transport, extraction controller client and orchestrator |
 | `app/graph/`, `app/llm/` | LangGraph workflows and LLM provider wiring |
 | `app/db/` | SQLAlchemy async engine (SQLite or Postgres) |
 | `app/services/`, `app/core/` | Business logic, config, auth |

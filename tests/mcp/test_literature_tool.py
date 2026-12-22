@@ -156,3 +156,13 @@ def test_works_inside_running_event_loop(svc):
         return get_evidence_in_memory(STRONG_QUERY)
 
     assert asyncio.run(inner()).query == STRONG_QUERY
+
+
+def test_query_length_cap(svc):
+    schema = {tool.name: tool for tool in list_tools_in_memory()}["literature_get_evidence"].inputSchema
+    assert schema["properties"]["query"]["maxLength"] == 4000
+    assert get_evidence_in_memory("q" * 4000).coverage.status == "none"
+    with pytest.raises(McpToolError):
+        get_evidence_in_memory("q" * 4001)
+    with pytest.raises(ValueError, match="at most 4000 characters"):
+        get_evidence("q" * 4001, external=True)

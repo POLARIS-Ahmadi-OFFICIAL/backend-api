@@ -68,7 +68,7 @@ Which retrieval runs depends on the transport:
 
 ### Study profiles
 
-A profile is one JSON file in `config/literature_profiles/`; the file name is the profile ID. `limit` sets the paper count and `max_chars` caps `formatted_context`. Set `POLARIS_LITERATURE_PROFILES_DIR` to load profiles from another folder.
+A profile is one JSON file in `config/literature_profiles/`; the file name is the profile ID. `limit` sets the paper count and `max_chars` caps `formatted_context`. A profile also needs `description` and `extraction_profile`. `extraction_profile` is reserved for now: it is validated but not used, and both shipped profiles set `hypothesis_support`. Set `POLARIS_LITERATURE_PROFILES_DIR` to load profiles from another folder.
 
 | Profile | `limit` | `max_chars` |
 |---|---|---|

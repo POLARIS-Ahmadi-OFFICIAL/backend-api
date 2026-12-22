@@ -23,11 +23,17 @@ class UnknownProfileError(ValueError):
 
 
 class LiteratureProfile(BaseModel):
+    """One study profile. Every field except `profile_id` (the file name) is required.
+
+    `extraction_profile` is reserved: it is validated but not yet used, and
+    retrieval always runs with "hypothesis_support".
+    """
+
     profile_id: str
     description: str
     limit: int = Field(ge=1, le=20)
     max_chars: int = Field(ge=1000, le=50000)
-    extraction_profile: str
+    extraction_profile: str = Field(description="Reserved: validated but not yet used by retrieval")
 
     @field_validator("extraction_profile")
     @classmethod
